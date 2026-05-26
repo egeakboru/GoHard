@@ -1,0 +1,174 @@
+import { useMemo, useState } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
+import { useSubjects } from '../hooks/useSubjects';
+import { useSources } from '../hooks/useSources';
+import SubjectSelect from '../components/SubjectSelect';
+import SourceSelect from '../components/SourceSelect';
+import { saveSession } from '../lib/db';
+import { formatDuration } from '../lib/time';
+import type { SessionType } from '../types';
+
+interface NavState {
+  type: SessionType;
+  startedAtMs: number;
+  endedAtMs: number;
+  durationSec: number;
+}
+
+export default function FinishSession() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const loc = useLocation();
+  const state = loc.state as NavState | null;
+
+  const { subjects } = useSubjects();
+  const { sources } = useSources();
+  const [subjectId, setSubjectId] = useState('');
+  const [sourceId, setSourceId] = useState('');
+  const [questionCount, setQuestionCount] = useState('');
+  const [correctCount, setCorrectCount] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const durationLabel = useMemo(
+    () => (state ? formatDuration(state.durationSec) : ''),
+    [state],
+  );
+
+  if (!state) return <Navigate to="/" replace />;
+
+  const isQuestion = state.type === 'question';
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (!subjectId) {
+      setError('Lütfen ders seç.');
+      return;
+    }
+    const q = isQuestion ? Number(questionCount || 0) : undefined;
+    const c = isQuestion ? Number(correctCount || 0) : undefined;
+    if (isQuestion && q !== undefined && c !== undefined && c > q) {
+      setError('Doğru sayısı, soru sayısından büyük olamaz.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await saveSession(user.uid, {
+        type: state.type,
+        entryMode: 'timer',
+        subjectId,
+        sourceId: sourceId || undefined,
+        startedAt: new Date(state.startedAtMs),
+        endedAt: new Date(state.endedAtMs),
+        durationSec: state.durationSec,
+        questionCount: q,
+        correctCount: c,
+        note,
+      });
+      navigate('/history');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Kaydedilemedi');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-8">
+      <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm dark:bg-slate-800 dark:border-slate-700">
+        <h1 className="text-2xl font-bold mb-1 dark:text-slate-100">Oturumu Kaydet</h1>
+        <p className="text-slate-500 mb-6 dark:text-slate-400">
+          {state.type === 'question' ? 'Soru Çözümü' : 'Konu Çalışma'} · Süre:{' '}
+          <strong className="dark:text-slate-200">{durationLabel}</strong>
+        </p>
+
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+              Ders
+            </label>
+            <SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectId} required />
+            {subjects.length === 0 && (
+              <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+                Henüz ders eklenmedi. Önce <a href="/manage" className="underline">Yönet</a> sayfasından ekle.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+              Kaynak {isQuestion ? '' : '(opsiyonel)'}
+            </label>
+            <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+          </div>
+
+          {isQuestion && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                  Soru Sayısı
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={questionCount}
+                  onChange={(e) => setQuestionCount(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                  Doğru
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={correctCount}
+                  onChange={(e) => setCorrectCount(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+              Not (opsiyonel)
+            </label>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              rows={2}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+            />
+          </div>
+
+          {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+          <div className="flex gap-3">
+            <button
+              type="submit"
+              disabled={busy}
+              className="bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white font-medium px-6 py-2.5 rounded-xl"
+            >
+              {busy ? 'Kaydediliyor…' : 'Kaydet'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (confirm('Bu oturumu kaydetmeden çık?')) navigate('/');
+              }}
+              className="text-slate-600 hover:bg-slate-100 px-4 py-2.5 rounded-xl dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              Vazgeç
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-ssr
+.env.local
+.env
+*.local
+.DS_Store
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea
+tsconfig.tsbuildinfo
+.claude/settings.local.json
