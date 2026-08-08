@@ -1,8 +1,9 @@
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import ThemeToggle from './ThemeToggle';
+import { pressable, focusRing, focusRingNeutral } from '../lib/ui';
 
-const linkBase = 'px-3 py-2 rounded-lg text-sm font-medium transition';
+const linkBase = `px-3 py-2 rounded-lg text-sm font-medium ${pressable} ${focusRing}`;
 const linkInactive =
   'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700';
 const linkActive =
@@ -22,6 +23,12 @@ export default function NavBar() {
             className={({ isActive }) => `${linkBase} ${isActive ? linkActive : linkInactive}`}
           >
             Ana Sayfa
+          </NavLink>
+          <NavLink
+            to="/calendar"
+            className={({ isActive }) => `${linkBase} ${isActive ? linkActive : linkInactive}`}
+          >
+            Takvim
           </NavLink>
           <NavLink
             to="/history"
@@ -50,7 +57,7 @@ export default function NavBar() {
             </span>
             <button
               onClick={signOutUser}
-              className="text-sm text-slate-600 hover:text-slate-900 px-3 py-2 rounded-lg hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-700"
+              className={`text-sm text-slate-600 hover:text-slate-900 px-3 py-2 rounded-lg hover:bg-slate-100 ${pressable} ${focusRingNeutral} dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-700`}
             >
               Çıkış
             </button>

@@ -16,9 +16,24 @@ export const PALETTE: string[] = [
 
 export const FALLBACK_COLOR = '#94a3b8'; // slate-400, ders silinmiş/eksik
 
-/** Index'e göre paletten döner (mod ile sarar) — yeni ders eklerken varsayılan. */
+/** Index'e göre paletten döner (mod ile sarar). Yeni ders eklerken varsayılan. */
 export function paletteAt(index: number): string {
   return PALETTE[((index % PALETTE.length) + PALETTE.length) % PALETTE.length];
+}
+
+/**
+ * Özel ders (private) segmentlerinin grafik dolgusu: ders renginin üstüne 45°
+ * yarı saydam beyaz şeritler. Ders rengi korunur — sadece "taralı" doku özel
+ * dersi diğer çalışmalardan ayırır; açık/koyu temada da okunur kalır.
+ *
+ * Şeritler ayrı bir katman; taban renk düz kalır. Böylece gradyan katmanı
+ * desteklenmeyen/işlenemeyen bir ortamda bile ders rengi görünmeye devam eder.
+ */
+export function stripedFill(color: string): string {
+  return (
+    'repeating-linear-gradient(45deg, rgba(255,255,255,0.55) 0 3px, ' +
+    `rgba(255,255,255,0) 3px 7px), ${color}`
+  );
 }
 
 /** Bir ders için ekrana basacağımız rengi döner (yoksa fallback). */

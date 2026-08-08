@@ -1,4 +1,5 @@
 import type { Subject } from '../types';
+import { inputBase } from '../lib/ui';
 
 interface Props {
   subjects: Subject[];
@@ -12,7 +13,7 @@ interface Props {
 export default function SubjectSelect({ subjects, value, onChange, required, includeAll, className }: Props) {
   return (
     <select
-      className={`w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100 ${className ?? ''}`}
+      className={`${inputBase} cursor-pointer ${className ?? ''}`}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       required={required}

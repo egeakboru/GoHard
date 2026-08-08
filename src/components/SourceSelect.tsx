@@ -1,4 +1,5 @@
 import type { Source } from '../types';
+import { inputBase } from '../lib/ui';
 
 interface Props {
   sources: Source[];
@@ -8,6 +9,7 @@ interface Props {
   includeAll?: boolean;
   placeholder?: string;
   className?: string;
+  required?: boolean;
 }
 
 export default function SourceSelect({
@@ -18,15 +20,17 @@ export default function SourceSelect({
   includeAll,
   placeholder,
   className,
+  required,
 }: Props) {
   const filtered = subjectId
     ? sources.filter((s) => !s.subjectId || s.subjectId === subjectId)
     : sources;
   return (
     <select
-      className={`w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100 ${className ?? ''}`}
+      className={`${inputBase} cursor-pointer ${className ?? ''}`}
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      required={required}
     >
       <option value="">{includeAll ? 'Tüm kaynaklar' : placeholder ?? 'Kaynak seç (opsiyonel)'}</option>
       {filtered.map((s) => (

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Subject } from '../types';
+import { inputBase } from '../lib/ui';
 
 interface Props {
   subjects: Subject[];
@@ -39,7 +40,7 @@ export default function MultiSubjectSelect({ subjects, value, onChange, classNam
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-left focus:outline-none focus:ring-2 focus:ring-brand-500 flex items-center justify-between gap-2 dark:bg-slate-800 dark:border-slate-600"
+        className={`${inputBase} flex items-center justify-between gap-2 text-left cursor-pointer`}
       >
         <span
           className={`truncate ${value.length === 0 ? 'text-slate-500 dark:text-slate-400' : 'text-slate-900 dark:text-slate-100'}`}

@@ -3,17 +3,29 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useSubjects } from '../hooks/useSubjects';
 import { useSources } from '../hooks/useSources';
+import { useTutors } from '../hooks/useTutors';
 import SubjectSelect from '../components/SubjectSelect';
 import SourceSelect from '../components/SourceSelect';
+import TutorSelect from '../components/TutorSelect';
 import { saveSession } from '../lib/db';
 import { formatDuration } from '../lib/time';
-import type { SessionType } from '../types';
+import { inputBase, pressable, focusRingNeutral } from '../lib/ui';
+import { Timestamp } from 'firebase/firestore';
+import {
+  SESSION_TYPE_LABEL,
+  typeHasQuestions,
+  isQuestionTopic,
+  type PauseInterval,
+  type SessionPauseRecord,
+  type SessionType,
+} from '../types';
 
 interface NavState {
   type: SessionType;
   startedAtMs: number;
   endedAtMs: number;
   durationSec: number;
+  pauses?: PauseInterval[];
 }
 
 export default function FinishSession() {
@@ -24,8 +36,11 @@ export default function FinishSession() {
 
   const { subjects } = useSubjects();
   const { sources } = useSources();
+  const { tutors } = useTutors();
   const [subjectId, setSubjectId] = useState('');
   const [sourceId, setSourceId] = useState('');
+  const [topicSourceId, setTopicSourceId] = useState('');
+  const [tutorId, setTutorId] = useState('');
   const [questionCount, setQuestionCount] = useState('');
   const [correctCount, setCorrectCount] = useState('');
   const [note, setNote] = useState('');
@@ -39,7 +54,15 @@ export default function FinishSession() {
 
   if (!state) return <Navigate to="/" replace />;
 
-  const isQuestion = state.type === 'question';
+  const isQuestion = typeHasQuestions(state.type);
+  const isPrivate = state.type === 'private';
+  const isCombined = isQuestionTopic(state.type);
+  const pauseRecords: SessionPauseRecord[] = (state.pauses ?? [])
+    .filter((p) => p.resumedAt !== null)
+    .map((p) => ({
+      pausedAt: Timestamp.fromMillis(p.pausedAt),
+      resumedAt: Timestamp.fromMillis(p.resumedAt as number),
+    }));
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,12 +85,15 @@ export default function FinishSession() {
         entryMode: 'timer',
         subjectId,
         sourceId: sourceId || undefined,
+        topicSourceId: isCombined && topicSourceId ? topicSourceId : undefined,
         startedAt: new Date(state.startedAtMs),
         endedAt: new Date(state.endedAtMs),
         durationSec: state.durationSec,
         questionCount: q,
         correctCount: c,
         note,
+        pauses: pauseRecords.length > 0 ? pauseRecords : undefined,
+        tutorId: isPrivate && tutorId ? tutorId : undefined,
       });
       navigate('/history');
     } catch (e) {
@@ -82,8 +108,13 @@ export default function FinishSession() {
       <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm dark:bg-slate-800 dark:border-slate-700">
         <h1 className="text-2xl font-bold mb-1 dark:text-slate-100">Oturumu Kaydet</h1>
         <p className="text-slate-500 mb-6 dark:text-slate-400">
-          {state.type === 'question' ? 'Soru Çözümü' : 'Konu Çalışma'} · Süre:{' '}
+          {SESSION_TYPE_LABEL[state.type]} · Süre:{' '}
           <strong className="dark:text-slate-200">{durationLabel}</strong>
+          {pauseRecords.length > 0 && (
+            <span className="block text-xs mt-1">
+              {pauseRecords.length} mola hariç tutuldu.
+            </span>
+          )}
         </p>
 
         <form onSubmit={onSubmit} className="space-y-4">
@@ -99,12 +130,41 @@ export default function FinishSession() {
             )}
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-              Kaynak {isQuestion ? '' : '(opsiyonel)'}
-            </label>
-            <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
-          </div>
+          {isPrivate ? (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                Hoca
+              </label>
+              <TutorSelect tutors={tutors} value={tutorId} onChange={setTutorId} />
+              {tutors.length === 0 && (
+                <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+                  Henüz hoca eklenmedi. <a href="/manage" className="underline">Yönet</a> sayfasından ekleyebilirsin.
+                </p>
+              )}
+            </div>
+          ) : isCombined ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                  Kaynak (Soru)
+                </label>
+                <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                  Kaynak (Konu)
+                </label>
+                <SourceSelect sources={sources} value={topicSourceId} onChange={setTopicSourceId} subjectId={subjectId} />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                Kaynak {isQuestion ? '' : '(opsiyonel)'}
+              </label>
+              <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+            </div>
+          )}
 
           {isQuestion && (
             <div className="grid grid-cols-2 gap-3">
@@ -117,7 +177,7 @@ export default function FinishSession() {
                   min={0}
                   value={questionCount}
                   onChange={(e) => setQuestionCount(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                  className={inputBase}
                 />
               </div>
               <div>
@@ -129,7 +189,7 @@ export default function FinishSession() {
                   min={0}
                   value={correctCount}
                   onChange={(e) => setCorrectCount(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                  className={inputBase}
                 />
               </div>
             </div>
@@ -143,7 +203,7 @@ export default function FinishSession() {
               value={note}
               onChange={(e) => setNote(e.target.value)}
               rows={2}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+              className={inputBase}
             />
           </div>
 
@@ -153,7 +213,7 @@ export default function FinishSession() {
             <button
               type="submit"
               disabled={busy}
-              className="bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white font-medium px-6 py-2.5 rounded-xl"
+              className="bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white font-medium px-6 py-2.5 rounded-xl transition-[transform,background-color] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
             >
               {busy ? 'Kaydediliyor…' : 'Kaydet'}
             </button>
@@ -162,7 +222,7 @@ export default function FinishSession() {
               onClick={() => {
                 if (confirm('Bu oturumu kaydetmeden çık?')) navigate('/');
               }}
-              className="text-slate-600 hover:bg-slate-100 px-4 py-2.5 rounded-xl dark:text-slate-300 dark:hover:bg-slate-700"
+              className={`text-slate-600 hover:bg-slate-100 px-4 py-2.5 rounded-xl ${pressable} ${focusRingNeutral} dark:text-slate-300 dark:hover:bg-slate-700`}
             >
               Vazgeç
             </button>

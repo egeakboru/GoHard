@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
+import { inputBase, pressable, focusRingNeutral } from '../lib/ui';
 
 type Mode = 'signin' | 'signup';
 
@@ -84,7 +85,7 @@ export default function Login() {
         <button
           onClick={onGoogle}
           disabled={busy}
-          className="w-full bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-slate-800 font-medium py-3 rounded-xl transition flex items-center justify-center gap-2 dark:bg-slate-700 dark:border-slate-600 dark:hover:bg-slate-600 dark:text-slate-100"
+          className={`w-full bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-60 text-slate-800 font-medium py-3 rounded-xl ${pressable} ${focusRingNeutral} flex items-center justify-center gap-2 dark:bg-slate-700 dark:border-slate-600 dark:hover:bg-slate-600 dark:text-slate-100`}
         >
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
             <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.71v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.61z" />
@@ -106,7 +107,7 @@ export default function Login() {
         <div className="grid grid-cols-2 gap-1 mb-4 bg-slate-100 p-1 rounded-lg dark:bg-slate-700">
           <button
             onClick={() => setMode('signin')}
-            className={`py-2 rounded-md text-sm font-medium transition ${
+            className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
               mode === 'signin'
                 ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                 : 'text-slate-500 dark:text-slate-400'
@@ -116,7 +117,7 @@ export default function Login() {
           </button>
           <button
             onClick={() => setMode('signup')}
-            className={`py-2 rounded-md text-sm font-medium transition ${
+            className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
               mode === 'signup'
                 ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                 : 'text-slate-500 dark:text-slate-400'
@@ -133,7 +134,7 @@ export default function Login() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Email"
             required
-            className="w-full border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100 dark:placeholder:text-slate-400"
+            className={inputBase}
           />
           <input
             type="password"
@@ -142,12 +143,12 @@ export default function Login() {
             placeholder="Şifre (en az 6 karakter)"
             required
             minLength={6}
-            className="w-full border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100 dark:placeholder:text-slate-400"
+            className={inputBase}
           />
           <button
             type="submit"
             disabled={busy}
-            className="w-full bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white font-medium py-2.5 rounded-xl transition"
+            className="w-full bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white font-medium py-2.5 rounded-xl transition-[transform,background-color] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
           >
             {busy ? 'Bekleyiniz…' : mode === 'signin' ? 'Giriş Yap' : 'Kayıt Ol'}
           </button>

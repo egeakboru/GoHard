@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PALETTE } from '../lib/colors';
+import { pressable, focusRing } from '../lib/ui';
 
 interface Props {
   value: string;
@@ -33,7 +34,7 @@ export default function ColorPicker({ value, onChange, size = 'md', label }: Pro
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`${dimensions} rounded-full border-2 border-white ring-2 ring-slate-200 hover:ring-slate-300 transition shadow-sm dark:border-slate-700 dark:ring-slate-600 dark:hover:ring-slate-500`}
+        className={`${dimensions} rounded-full border-2 border-white ring-2 ring-slate-200 hover:ring-slate-300 ${pressable} ${focusRing} shadow-sm dark:border-slate-700 dark:ring-slate-600 dark:hover:ring-slate-500`}
         style={{ backgroundColor: value }}
         title={label ?? 'Renk seç'}
         aria-label={label ?? 'Renk seç'}
@@ -51,9 +52,9 @@ export default function ColorPicker({ value, onChange, size = 'md', label }: Pro
                     onChange(c);
                     setOpen(false);
                   }}
-                  className={`w-8 h-8 rounded-full transition ${
+                  className={`w-8 h-8 rounded-full ring-offset-white dark:ring-offset-slate-800 ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-brand-500 ${
                     selected
-                      ? 'ring-2 ring-offset-2 ring-slate-700 dark:ring-slate-200 dark:ring-offset-slate-800'
+                      ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-slate-100'
                       : 'hover:scale-110'
                   }`}
                   style={{ backgroundColor: c }}

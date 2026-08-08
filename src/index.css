@@ -2,10 +2,49 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Z-INDEX SCALE (proje genelinde uyulması gereken katmanlama)
+ * ----------------------------------------------------------
+ * z-10   sticky nav, sticky table headers
+ * z-20   dropdown, color picker popover
+ * z-30   modal backdrop and content (single layer)
+ * z-40   stacked modal (ör. template form, item form içinden açıldığında)
+ *
+ * Yeni bir overlay eklerken bu skalaya uyun; ad-hoc z-50, z-100 vb. yazmayın.
+ */
+
 html, body, #root {
   height: 100%;
 }
 
 body {
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* İstatistik drilldown panelinin giriş animasyonu (DrilldownPanel.tsx) */
+@keyframes drilldown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/*
+ * Accessibility: prefers-reduced-motion'a saygı.
+ * Kullanıcı OS seviyesinde "Reduce Motion" açtıysa tüm transition ve animation'lar
+ * neredeyse anında bitsin. Emil Kowalski ve WCAG zorunluluğu.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -1,4 +1,5 @@
 import { useTheme } from '../lib/theme';
+import { pressable, focusRingNeutral } from '../lib/ui';
 
 interface Props {
   className?: string;
@@ -12,7 +13,7 @@ export default function ThemeToggle({ className }: Props) {
       onClick={toggle}
       aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
       title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'}
-      className={`p-2 rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 transition ${
+      className={`p-2 rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 ${pressable} ${focusRingNeutral} ${
         className ?? ''
       }`}
     >

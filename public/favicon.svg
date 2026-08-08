@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="GoHard simgesi">
+  <rect width="512" height="512" rx="112" fill="#14b8a6"/>
+  <g fill="#f0fdfa">
+    <circle cx="256" cy="200" r="50"/>
+    <path d="M256 236
+             C228 236 212 250 206 276
+             C192 312 172 356 150 386
+             C144 398 150 408 164 408
+             L348 408
+             C362 408 368 398 362 386
+             C340 356 320 312 306 276
+             C300 250 284 236 256 236 Z"/>
+  </g>
+  <path d="M256 372
+           C268 372 276 386 276 408
+           L236 408
+           C236 386 244 372 256 372 Z"
+        fill="#14b8a6"/>
+</svg>

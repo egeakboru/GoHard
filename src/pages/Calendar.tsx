@@ -1,0 +1,185 @@
+import { useMemo, useState } from 'react';
+import { useCalendarItems } from '../hooks/useCalendarItems';
+import { useEventTemplates } from '../hooks/useEventTemplates';
+import { useSubjects } from '../hooks/useSubjects';
+import { useSources } from '../hooks/useSources';
+import CalendarHeader from '../components/calendar/CalendarHeader';
+import MonthView from '../components/calendar/MonthView';
+import WeekView from '../components/calendar/WeekView';
+import DayView from '../components/calendar/DayView';
+import ItemFormModal from '../components/calendar/ItemFormModal';
+import ItemDetailModal from '../components/calendar/ItemDetailModal';
+import TemplateManagerModal from '../components/calendar/TemplateManagerModal';
+import TemplateFormModal from '../components/calendar/TemplateFormModal';
+import WeeklyGoalsCard from '../components/calendar/WeeklyGoalsCard';
+import type { CalendarView } from '../lib/calendar';
+import type {
+  CalendarEvent,
+  CalendarItem,
+  CalendarStudyPlan,
+  CalendarTask,
+  EventTemplate,
+  Subject,
+} from '../types';
+
+export default function Calendar() {
+  const { events, tasks, studyPlans, loading } = useCalendarItems();
+  const { templates, templatesById, loading: templatesLoading } = useEventTemplates();
+  const { subjects, loading: subjectsLoading } = useSubjects();
+  const { sources, loading: sourcesLoading } = useSources();
+
+  const subjectsById = useMemo(() => {
+    const map: Record<string, Subject> = {};
+    subjects.forEach((s) => {
+      map[s.id] = s;
+    });
+    return map;
+  }, [subjects]);
+
+  const [view, setView] = useState<CalendarView>('month');
+  const [cursor, setCursor] = useState<Date>(new Date());
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [formInitialDate, setFormInitialDate] = useState<Date>(new Date());
+  const [editingItem, setEditingItem] = useState<CalendarItem | undefined>(undefined);
+
+  const [detailItem, setDetailItem] = useState<CalendarItem | null>(null);
+
+  const [templateManagerOpen, setTemplateManagerOpen] = useState(false);
+
+  const [templateFormOpen, setTemplateFormOpen] = useState(false);
+  const [templateBeingEdited, setTemplateBeingEdited] = useState<EventTemplate | undefined>(
+    undefined,
+  );
+
+  const openCreate = (date?: Date) => {
+    setEditingItem(undefined);
+    setFormInitialDate(date ?? cursor);
+    setFormOpen(true);
+  };
+
+  const openEdit = (item: CalendarItem) => {
+    setDetailItem(null);
+    setEditingItem(item);
+    setFormInitialDate(
+      item.kind === 'task' ? item.dueAt.toDate() : item.startsAt.toDate(),
+    );
+    setFormOpen(true);
+  };
+
+  const openEditTemplate = (template: EventTemplate) => {
+    setDetailItem(null);
+    setTemplateBeingEdited(template);
+    setTemplateFormOpen(true);
+  };
+
+  const onMonthDayClick = (date: Date) => {
+    setView('day');
+    setCursor(date);
+  };
+
+  const onEventClick = (ev: CalendarEvent) => setDetailItem(ev);
+  const onTaskClick = (t: CalendarTask) => setDetailItem(t);
+  const onStudyPlanClick = (p: CalendarStudyPlan) => setDetailItem(p);
+
+  const isLoading =
+    loading || templatesLoading || subjectsLoading || sourcesLoading;
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 py-6">
+      <h1 className="text-2xl font-bold mb-4 dark:text-slate-100">Takvim</h1>
+
+      <WeeklyGoalsCard />
+
+      <CalendarHeader
+        cursor={cursor}
+        setCursor={setCursor}
+        view={view}
+        setView={setView}
+        onCreate={() => openCreate()}
+        onManageTemplates={() => setTemplateManagerOpen(true)}
+      />
+
+      {isLoading ? (
+        <div
+          className="h-[480px] rounded-2xl bg-slate-100 animate-pulse dark:bg-slate-800"
+          aria-label="Takvim yükleniyor"
+          role="status"
+        />
+      ) : view === 'month' ? (
+        <MonthView
+          cursor={cursor}
+          events={events}
+          tasks={tasks}
+          studyPlans={studyPlans}
+          templatesById={templatesById}
+          subjectsById={subjectsById}
+          onDayClick={onMonthDayClick}
+          onEventClick={onEventClick}
+          onTaskClick={onTaskClick}
+          onStudyPlanClick={onStudyPlanClick}
+        />
+      ) : view === 'week' ? (
+        <WeekView
+          cursor={cursor}
+          events={events}
+          tasks={tasks}
+          studyPlans={studyPlans}
+          templatesById={templatesById}
+          subjectsById={subjectsById}
+          onSlotClick={(d) => openCreate(d)}
+          onEventClick={onEventClick}
+          onTaskClick={onTaskClick}
+          onStudyPlanClick={onStudyPlanClick}
+        />
+      ) : (
+        <DayView
+          cursor={cursor}
+          events={events}
+          tasks={tasks}
+          studyPlans={studyPlans}
+          templatesById={templatesById}
+          subjectsById={subjectsById}
+          onSlotClick={(d) => openCreate(d)}
+          onEventClick={onEventClick}
+          onTaskClick={onTaskClick}
+          onStudyPlanClick={onStudyPlanClick}
+        />
+      )}
+
+      <ItemFormModal
+        open={formOpen}
+        initialDate={formInitialDate}
+        templates={templates}
+        subjects={subjects}
+        sources={sources}
+        editing={editingItem}
+        onClose={() => setFormOpen(false)}
+      />
+
+      {detailItem && (
+        <ItemDetailModal
+          item={detailItem}
+          templatesById={templatesById}
+          subjects={subjects}
+          sources={sources}
+          onClose={() => setDetailItem(null)}
+          onEdit={openEdit}
+          onEditTemplate={openEditTemplate}
+        />
+      )}
+
+      <TemplateManagerModal
+        open={templateManagerOpen}
+        templates={templates}
+        onClose={() => setTemplateManagerOpen(false)}
+      />
+
+      <TemplateFormModal
+        open={templateFormOpen}
+        editing={templateBeingEdited}
+        onClose={() => setTemplateFormOpen(false)}
+      />
+    </div>
+  );
+}

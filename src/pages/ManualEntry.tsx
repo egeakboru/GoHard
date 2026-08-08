@@ -3,13 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useSubjects } from '../hooks/useSubjects';
 import { useSources } from '../hooks/useSources';
+import { useTutors } from '../hooks/useTutors';
 import SubjectSelect from '../components/SubjectSelect';
 import SourceSelect from '../components/SourceSelect';
+import TutorSelect from '../components/TutorSelect';
 import { saveSession } from '../lib/db';
 import { formatDuration } from '../lib/time';
-import type { SessionType } from '../types';
+import { typeHasQuestions, isQuestionTopic, type SessionType } from '../types';
+import { inputBase, pressable, focusRing, focusRingNeutral } from '../lib/ui';
 
-type TimeMode = 'duration' | 'range';
+type TimeMode = 'duration' | 'range' | 'school';
 
 function todayLocalISO(): string {
   const d = new Date();
@@ -22,10 +25,13 @@ export default function ManualEntry() {
   const navigate = useNavigate();
   const { subjects } = useSubjects();
   const { sources } = useSources();
+  const { tutors } = useTutors();
 
   const [type, setType] = useState<SessionType>('question');
   const [subjectId, setSubjectId] = useState('');
   const [sourceId, setSourceId] = useState('');
+  const [topicSourceId, setTopicSourceId] = useState('');
+  const [tutorId, setTutorId] = useState('');
   const [date, setDate] = useState<string>(todayLocalISO());
   const [timeMode, setTimeMode] = useState<TimeMode>('duration');
   const [minutes, setMinutes] = useState('');
@@ -37,7 +43,9 @@ export default function ManualEntry() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isQuestion = type === 'question';
+  const isQuestion = typeHasQuestions(type);
+  const isPrivate = type === 'private';
+  const isCombined = isQuestionTopic(type);
 
   // Saat aralığından otomatik hesaplanan süre (önizleme için)
   const rangeDurationSec = useMemo(() => {
@@ -62,8 +70,20 @@ export default function ManualEntry() {
     let durationSec: number;
     let startedAt: Date;
     let endedAt: Date;
+    const atSchool = timeMode === 'school';
 
-    if (timeMode === 'range') {
+    if (timeMode === 'school') {
+      if (!isQuestion) {
+        return setError('Okul modu sadece soru çözen türler için kullanılabilir.');
+      }
+      if (Number(questionCount || 0) <= 0) {
+        return setError('En az 1 soru gir.');
+      }
+      // Süre çalışma toplamına sayılmasın: 0 sn, ama soru/doğru kaydedilsin.
+      durationSec = 0;
+      startedAt = new Date(`${date}T12:00:00`);
+      endedAt = new Date(startedAt.getTime());
+    } else if (timeMode === 'range') {
       if (!startTime || !endTime) return setError('Başlangıç ve bitiş saatini gir.');
       if (rangeDurationSec === null || rangeDurationSec <= 0) {
         return setError('Geçerli bir saat aralığı gir.');
@@ -93,6 +113,9 @@ export default function ManualEntry() {
         questionCount: isQuestion ? Number(questionCount || 0) : undefined,
         correctCount: isQuestion ? Number(correctCount || 0) : undefined,
         note,
+        tutorId: isPrivate && tutorId ? tutorId : undefined,
+        topicSourceId: isCombined && topicSourceId ? topicSourceId : undefined,
+        atSchool: atSchool || undefined,
       });
       navigate('/history');
     } catch (e) {
@@ -112,6 +135,10 @@ export default function ManualEntry() {
           <div className="grid grid-cols-2 gap-3">
             <TypeBox value="question" picked={type} onPick={setType} title="Soru Çözümü" />
             <TypeBox value="topic" picked={type} onPick={setType} title="Konu Çalışma" />
+            <TypeBox value="questionTopic" picked={type} onPick={setType} title="Soru + Konu" />
+            <TypeBox value="mock" picked={type} onPick={setType} title="Deneme" />
+            <TypeBox value="review" picked={type} onPick={setType} title="Yanlış Kontrol" />
+            <TypeBox value="private" picked={type} onPick={setType} title="Özel Ders" />
           </div>
 
           <div>
@@ -119,12 +146,41 @@ export default function ManualEntry() {
             <SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectId} required />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-              Kaynak (opsiyonel)
-            </label>
-            <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
-          </div>
+          {isPrivate ? (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                Hoca
+              </label>
+              <TutorSelect tutors={tutors} value={tutorId} onChange={setTutorId} />
+              {tutors.length === 0 && (
+                <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+                  Henüz hoca eklenmedi. <a href="/manage" className="underline">Yönet</a> sayfasından ekleyebilirsin.
+                </p>
+              )}
+            </div>
+          ) : isCombined ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                  Kaynak (Soru)
+                </label>
+                <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                  Kaynak (Konu)
+                </label>
+                <SourceSelect sources={sources} value={topicSourceId} onChange={setTopicSourceId} subjectId={subjectId} />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+                Kaynak (opsiyonel)
+              </label>
+              <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">Tarih</label>
@@ -132,7 +188,7 @@ export default function ManualEntry() {
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+              className={inputBase}
               required
             />
           </div>
@@ -140,11 +196,11 @@ export default function ManualEntry() {
           {/* Zaman giriş yöntemi */}
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-2 dark:text-slate-200">Süre nasıl?</label>
-            <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg mb-3 dark:bg-slate-700">
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg mb-3 dark:bg-slate-700">
               <button
                 type="button"
                 onClick={() => setTimeMode('duration')}
-                className={`py-2 rounded-md text-sm font-medium transition ${
+                className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
                   timeMode === 'duration'
                     ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                     : 'text-slate-500 dark:text-slate-400'
@@ -155,7 +211,7 @@ export default function ManualEntry() {
               <button
                 type="button"
                 onClick={() => setTimeMode('range')}
-                className={`py-2 rounded-md text-sm font-medium transition ${
+                className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
                   timeMode === 'range'
                     ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
                     : 'text-slate-500 dark:text-slate-400'
@@ -163,16 +219,37 @@ export default function ManualEntry() {
               >
                 Saat aralığı
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  // Okul modu sadece soru çözen türler için anlamlı; gerekirse türü otomatik 'question' yap.
+                  if (!isQuestion) setType('question');
+                  setTimeMode('school');
+                }}
+                className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
+                  timeMode === 'school'
+                    ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+                title="Okulda çözüldü: süre çalışma toplamına eklenmez, sadece sorular sayılır."
+              >
+                Okul
+              </button>
             </div>
 
-            {timeMode === 'duration' ? (
+            {timeMode === 'school' ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-500/10 dark:text-amber-200">
+                <strong>Okul modu:</strong> Süre çalışma toplamına sayılmaz, sadece soru ve doğru
+                sayısı kaydedilir. (Aşağıdan soru sayısını gir.)
+              </div>
+            ) : timeMode === 'duration' ? (
               <input
                 type="number"
                 min={1}
                 value={minutes}
                 onChange={(e) => setMinutes(e.target.value)}
                 placeholder="Süre (dakika)"
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                className={inputBase}
               />
             ) : (
               <div>
@@ -183,7 +260,7 @@ export default function ManualEntry() {
                       type="time"
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                      className={inputBase}
                     />
                   </div>
                   <div>
@@ -192,7 +269,7 @@ export default function ManualEntry() {
                       type="time"
                       value={endTime}
                       onChange={(e) => setEndTime(e.target.value)}
-                      className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                      className={inputBase}
                     />
                   </div>
                 </div>
@@ -215,7 +292,7 @@ export default function ManualEntry() {
                   min={0}
                   value={questionCount}
                   onChange={(e) => setQuestionCount(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                  className={inputBase}
                 />
               </div>
               <div>
@@ -225,7 +302,7 @@ export default function ManualEntry() {
                   min={0}
                   value={correctCount}
                   onChange={(e) => setCorrectCount(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+                  className={inputBase}
                 />
               </div>
             </div>
@@ -237,7 +314,7 @@ export default function ManualEntry() {
               value={note}
               onChange={(e) => setNote(e.target.value)}
               rows={2}
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 dark:bg-slate-700 dark:border-slate-600 dark:text-slate-100"
+              className={inputBase}
             />
           </div>
 
@@ -247,14 +324,14 @@ export default function ManualEntry() {
             <button
               type="submit"
               disabled={busy}
-              className="bg-brand-500 hover:bg-brand-600 disabled:opacity-60 text-white font-medium px-6 py-2.5 rounded-xl"
+              className="bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white font-medium px-6 py-2.5 rounded-xl transition-[transform,background-color] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900"
             >
               {busy ? 'Kaydediliyor…' : 'Kaydet'}
             </button>
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="text-slate-600 hover:bg-slate-100 px-4 py-2.5 rounded-xl dark:text-slate-300 dark:hover:bg-slate-700"
+              className={`text-slate-600 hover:bg-slate-100 px-4 py-2.5 rounded-xl ${pressable} ${focusRingNeutral} dark:text-slate-300 dark:hover:bg-slate-700`}
             >
               Vazgeç
             </button>
@@ -281,7 +358,8 @@ function TypeBox({
     <button
       type="button"
       onClick={() => onPick(value)}
-      className={`rounded-xl border-2 p-3 font-medium transition ${
+      aria-pressed={active}
+      className={`rounded-xl border-2 p-3 font-medium ${pressable} ${focusRing} ${
         active
           ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300'
           : 'border-slate-200 hover:border-slate-300 text-slate-700 dark:border-slate-700 dark:hover:border-slate-600 dark:text-slate-200'

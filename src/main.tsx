@@ -6,7 +6,7 @@ import { AuthProvider } from './auth/AuthContext';
 import { applyTheme, getInitialTheme } from './lib/theme';
 import './index.css';
 
-// React render'dan önce uygula — açılışta renk sıçramasını engeller
+// React render'dan önce uygula; açılışta renk sıçramasını engeller
 applyTheme(getInitialTheme());
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
