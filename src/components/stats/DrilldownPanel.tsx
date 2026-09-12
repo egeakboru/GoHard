@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import { aggregate, sessionsInHour, sessionsOnDay } from '../../lib/stats';
 import { formatDate, formatHours } from '../../lib/time';
 import {
+  LECTURE_PLACE_LABEL,
   SESSION_TYPE_SHORT,
+  lecturePlaceOf,
   typeHasQuestions,
   type Session,
   type Source,
@@ -70,7 +72,7 @@ export default function DrilldownPanel({ mode, sessions, subjects, sources, tuto
   const tutorName = (id?: string) => tutors.find((x) => x.id === id)?.name ?? null;
   const subjectColor = (id?: string) => (id ? colorMap[id] || FALLBACK_COLOR : FALLBACK_COLOR);
 
-  const { entries, dayList, total, totalQ, totalC } = useMemo(() => {
+  const { entries, dayList, total, totalQ, totalC, totalG } = useMemo(() => {
     if (mode.kind === 'day') {
       const list = sessionsOnDay(sessions, mode.key);
       const agg = aggregate(list);
@@ -80,19 +82,29 @@ export default function DrilldownPanel({ mode, sessions, subjects, sources, tuto
         total: agg.totalSec,
         totalQ: agg.totalQuestions,
         totalC: agg.totalCorrect,
+        totalG: agg.gradedQuestions,
       };
     } else {
       const list = sessionsInHour(sessions, mode.hour);
       const total = list.reduce((s, e) => s + e.effectiveSec, 0);
       let q = 0;
       let c = 0;
+      let g = 0;
       for (const { session } of list) {
         if (typeHasQuestions(session.type)) {
           q += session.questionCount ?? 0;
           c += session.correctCount ?? 0;
+          g += session.gradedCount ?? session.questionCount ?? 0;
         }
       }
-      return { entries: list, dayList: list.map((e) => e.session), total, totalQ: q, totalC: c };
+      return {
+        entries: list,
+        dayList: list.map((e) => e.session),
+        total,
+        totalQ: q,
+        totalC: c,
+        totalG: g,
+      };
     }
   }, [mode, sessions]);
 
@@ -144,8 +156,8 @@ export default function DrilldownPanel({ mode, sessions, subjects, sources, tuto
         <Tile
           label="Doğru"
           value={
-            totalQ > 0
-              ? `${totalC}/${totalQ} · %${Math.round((totalC / totalQ) * 100)}`
+            totalG > 0
+              ? `${totalC}/${totalG} · %${Math.round((totalC / totalG) * 100)}`
               : '—'
           }
         />
@@ -192,6 +204,7 @@ export default function DrilldownPanel({ mode, sessions, subjects, sources, tuto
               const pauseSec = pauseSecondsOf(s);
               const sName = sourceName(s.sourceId);
               const topicName = s.topicSourceId ? sourceName(s.topicSourceId) : null;
+              const place = lecturePlaceOf(s);
               const tName = s.type === 'private' ? tutorName(s.tutorId) : null;
               const isPartial =
                 mode.kind === 'hour' && effectiveSec < (s.durationSec ?? 0);
@@ -237,11 +250,17 @@ export default function DrilldownPanel({ mode, sessions, subjects, sources, tuto
                     )}
                     {isQ && (
                       <span>
-                        {s.correctCount ?? 0}/{s.questionCount ?? 0} doğru
+                        {s.gradedCount === 0
+                          ? `${s.questionCount ?? 0} soru · sonuç bekleniyor`
+                          : `${s.correctCount ?? 0}/${s.gradedCount ?? s.questionCount ?? 0} doğru`}
                       </span>
                     )}
                     {sName && <span className="text-slate-500">📚 {sName}</span>}
                     {topicName && <span className="text-slate-500">📖 {topicName}</span>}
+                    {place && <span className="text-slate-500">{LECTURE_PLACE_LABEL[place]}</span>}
+                    {s.lessonCount ? (
+                      <span className="text-slate-500">{s.lessonCount} ders</span>
+                    ) : null}
                     {tName && <span className="text-slate-500">👤 {tName}</span>}
                     {s.note && (
                       <span className="text-slate-500 italic truncate max-w-[16ch]">

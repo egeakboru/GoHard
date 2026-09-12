@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import {
+  addCalendarActivityPlan,
   addCalendarEvent,
   addCalendarStudyPlan,
   addCalendarTask,
+  addCalendarWorkoutPlan,
+  updateCalendarActivityPlan,
   updateCalendarEvent,
   updateCalendarStudyPlan,
   updateCalendarTask,
+  updateCalendarWorkoutPlan,
 } from '../../lib/db';
 import { toLocalDateInput } from '../../lib/calendar';
 import ColorPicker from '../ColorPicker';
@@ -17,19 +21,26 @@ import TemplateFormModal from './TemplateFormModal';
 import { pruneSelectedIds } from './optionUtils';
 import { useModalMount } from './useModalMount';
 import { inputBase } from '../../lib/ui';
+import { unitOf } from '../../lib/activities';
+import { WORKOUT_COLOR, templateSummary } from '../../lib/workout';
 import {
   COMPLETION_STEPS,
   SESSION_TYPE_LABEL,
   typeHasQuestions,
   isQuestionTopic,
+  metricIsNumeric,
+  ACTIVITY_CATEGORIES,
+  ACTIVITY_CATEGORY_LABEL,
 } from '../../types';
 import type {
+  Activity,
   CalendarItem,
   CalendarItemKind,
   EventTemplate,
   SessionType,
   Source,
   Subject,
+  WorkoutTemplate,
 } from '../../types';
 
 // Input class'ları paylaşılan token'dan (bkz. lib/ui.ts) — tek kaynak.
@@ -93,6 +104,8 @@ interface Props {
   templates: EventTemplate[];
   subjects: Subject[];
   sources: Source[];
+  activities: Activity[];
+  workoutTemplates: WorkoutTemplate[];
   /** Düzenleme modu için var olan öğe */
   editing?: CalendarItem;
   onClose: () => void;
@@ -159,6 +172,8 @@ export default function ItemFormModal({
   templates,
   subjects,
   sources,
+  activities,
+  workoutTemplates,
   editing,
   onClose,
 }: Props) {
@@ -195,6 +210,16 @@ export default function ItemFormModal({
   const [spQuestionCount, setSpQuestionCount] = useState('');
   const [spCorrectCount, setSpCorrectCount] = useState('');
   const [spCompletion, setSpCompletion] = useState(0);
+
+  // --- Aktivite Planı alanları (spor & hobi) ---
+  // Hedefler taslakta string tutulur; sayıya çevirme kaydederken yapılır.
+  const [apActivityId, setApActivityId] = useState('');
+  const [apTargets, setApTargets] = useState<Record<string, string>>({});
+  const [apCompletion, setApCompletion] = useState(0);
+
+  // --- Antrenman Planı alanları (spor) ---
+  const [wpTemplateId, setWpTemplateId] = useState('');
+  const [wpCompletion, setWpCompletion] = useState(0);
 
   // --- Ortak ---
   const [note, setNote] = useState('');
@@ -259,6 +284,41 @@ export default function ItemFormModal({
       setEndTime(toTimeInput(e));
       setEventColor(editing.color ?? '');
       setNote(editing.note ?? '');
+    } else if (editing && editing.kind === 'activityPlan') {
+      setKind('activityPlan');
+      setApActivityId(editing.activityId);
+      setApTargets(
+        Object.fromEntries(
+          Object.entries(editing.targets ?? {}).map(([k, v]) => [k, String(v)]),
+        ),
+      );
+      setApCompletion(editing.completion ?? 0);
+      setAllDay(editing.allDay ?? false);
+      {
+        const s = editing.startsAt.toDate();
+        const e = editing.endsAt.toDate();
+        setEventDate(toLocalDateInput(s));
+        setEndEventDate(toLocalDateInput(e));
+        setStartTime(toTimeInput(s));
+        setEndTime(toTimeInput(e));
+      }
+      setEventColor(editing.color ?? '');
+      setNote(editing.note ?? '');
+    } else if (editing && editing.kind === 'workoutPlan') {
+      setKind('workoutPlan');
+      setWpTemplateId(editing.templateId);
+      setWpCompletion(editing.completion ?? 0);
+      setAllDay(editing.allDay ?? false);
+      {
+        const s = editing.startsAt.toDate();
+        const e = editing.endsAt.toDate();
+        setEventDate(toLocalDateInput(s));
+        setEndEventDate(toLocalDateInput(e));
+        setStartTime(toTimeInput(s));
+        setEndTime(toTimeInput(e));
+      }
+      setEventColor(editing.color ?? '');
+      setNote(editing.note ?? '');
     } else {
       // Yeni öğe
       setKind('event');
@@ -285,6 +345,13 @@ export default function ItemFormModal({
       setSpQuestionCount('');
       setSpCorrectCount('');
       setSpCompletion(0);
+      // Aktivite planı varsayılanları
+      setApActivityId('');
+      setApTargets({});
+      setApCompletion(0);
+      // Antrenman planı varsayılanları
+      setWpTemplateId('');
+      setWpCompletion(0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, initialDate]);
@@ -421,6 +488,63 @@ export default function ItemFormModal({
         } else {
           await addCalendarStudyPlan(user.uid, payload);
         }
+      } else if (kind === 'workoutPlan') {
+        const template = workoutTemplates.find((t) => t.id === wpTemplateId);
+        // Şablon sonradan silindiyse düzenlenen plan eski adıyla kalabilir.
+        const keptName =
+          editing?.kind === 'workoutPlan' && editing.templateId === wpTemplateId
+            ? editing.name
+            : undefined;
+        if (!wpTemplateId || (!template && !keptName)) {
+          throw new Error('Antrenman şablonu seç.');
+        }
+        const { start, end } = resolveTimes();
+        const payload = {
+          templateId: wpTemplateId,
+          name: template?.name ?? keptName ?? 'Antrenman',
+          note: note.trim() || undefined,
+          completion: wpCompletion,
+          startsAt: start,
+          endsAt: end,
+          allDay,
+          color: eventColor || undefined,
+        };
+        if (isEdit && editing) {
+          await updateCalendarWorkoutPlan(user.uid, editing.id, payload);
+        } else {
+          await addCalendarWorkoutPlan(user.uid, payload);
+        }
+      } else if (kind === 'activityPlan') {
+        if (!apActivityId) throw new Error('Aktivite seçimi zorunlu.');
+        const activity = activities.find((a) => a.id === apActivityId);
+        if (!activity) throw new Error('Aktivite bulunamadı.');
+
+        // Hedefler tümüyle opsiyonel: "Salı 18:00 koşu" da geçerli bir plandır.
+        const targets: Record<string, number> = {};
+        for (const metric of activity.metrics ?? []) {
+          const raw = (apTargets[metric.id] ?? '').trim();
+          if (!raw) continue;
+          const n = Number(raw.replace(',', '.'));
+          if (!Number.isFinite(n)) throw new Error(`"${metric.label}" sayı olmalı.`);
+          targets[metric.id] = n;
+        }
+
+        const { start, end } = resolveTimes();
+        const payload = {
+          activityId: apActivityId,
+          targets,
+          note: note.trim() || undefined,
+          completion: apCompletion,
+          startsAt: start,
+          endsAt: end,
+          allDay,
+          color: eventColor || undefined,
+        };
+        if (isEdit && editing) {
+          await updateCalendarActivityPlan(user.uid, editing.id, payload);
+        } else {
+          await addCalendarActivityPlan(user.uid, payload);
+        }
       } else {
         if (!title.trim()) throw new Error('Başlık zorunlu.');
         if (!dueDate) throw new Error('Son tarih zorunlu.');
@@ -482,7 +606,8 @@ export default function ItemFormModal({
 
           <form onSubmit={onSubmit} className="overflow-y-auto px-5 py-4 space-y-4">
             {!isEdit && (
-              <div className="flex gap-2">
+              // Beş tür: mobilde 2 sütun (tek kalan son düğme tam genişlik), geniş ekranda tek sıra.
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
                 <button
                   type="button"
                   onClick={() => setKind('event')}
@@ -498,6 +623,26 @@ export default function ItemFormModal({
                   className={kind === 'studyPlan' ? SEGMENT_BTN_ACTIVE : SEGMENT_BTN_INACTIVE}
                 >
                   Ders Programı
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKind('workoutPlan')}
+                  aria-pressed={kind === 'workoutPlan'}
+                  className={
+                    kind === 'workoutPlan' ? SEGMENT_BTN_ACTIVE : SEGMENT_BTN_INACTIVE
+                  }
+                >
+                  Antrenman
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKind('activityPlan')}
+                  aria-pressed={kind === 'activityPlan'}
+                  className={
+                    kind === 'activityPlan' ? SEGMENT_BTN_ACTIVE : SEGMENT_BTN_INACTIVE
+                  }
+                >
+                  Hobi
                 </button>
                 <button
                   type="button"
@@ -556,6 +701,54 @@ export default function ItemFormModal({
                 setCorrectCount={setSpCorrectCount}
                 completion={spCompletion}
                 setCompletion={setSpCompletion}
+                allDay={allDay}
+                setAllDay={setAllDay}
+                eventDate={eventDate}
+                setEventDate={setEventDate}
+                endEventDate={endEventDate}
+                setEndEventDate={setEndEventDate}
+                startTime={startTime}
+                setStartTime={setStartTime}
+                endTime={endTime}
+                setEndTime={setEndTime}
+                color={eventColor}
+                setColor={setEventColor}
+              />
+            ) : kind === 'workoutPlan' ? (
+              <WorkoutPlanFields
+                templates={workoutTemplates}
+                templateId={wpTemplateId}
+                setTemplateId={setWpTemplateId}
+                fallbackName={editing?.kind === 'workoutPlan' ? editing.name : undefined}
+                completion={wpCompletion}
+                setCompletion={setWpCompletion}
+                allDay={allDay}
+                setAllDay={setAllDay}
+                eventDate={eventDate}
+                setEventDate={setEventDate}
+                endEventDate={endEventDate}
+                setEndEventDate={setEndEventDate}
+                startTime={startTime}
+                setStartTime={setStartTime}
+                endTime={endTime}
+                setEndTime={setEndTime}
+                color={eventColor}
+                setColor={setEventColor}
+              />
+            ) : kind === 'activityPlan' ? (
+              <ActivityPlanFields
+                activities={activities}
+                activityId={apActivityId}
+                setActivityId={(id) => {
+                  setApActivityId(id);
+                  // Metrik kimlikleri aktiviteye özel → aktivite değişince
+                  // eski hedefler anlamsız kalır.
+                  setApTargets({});
+                }}
+                targets={apTargets}
+                setTargets={setApTargets}
+                completion={apCompletion}
+                setCompletion={setApCompletion}
                 allDay={allDay}
                 setAllDay={setAllDay}
                 eventDate={eventDate}
@@ -1241,6 +1434,294 @@ function StudyPlanFields(p: StudyPlanFieldsProps) {
           Tamamlanma{' '}
           <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
             (sonra da güncellenebilir)
+          </span>
+        </label>
+        <select
+          value={p.completion}
+          onChange={(e) => p.setCompletion(Number(e.target.value))}
+          className={INPUT_DATE}
+        >
+          {COMPLETION_STEPS.map((c) => (
+            <option key={c} value={c}>
+              %{c}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+// ---- Aktivite Planı alanları (spor & hobi) ----
+interface ActivityPlanFieldsProps {
+  activities: Activity[];
+  activityId: string;
+  setActivityId: (v: string) => void;
+  targets: Record<string, string>;
+  setTargets: (v: Record<string, string>) => void;
+  completion: number;
+  setCompletion: (v: number) => void;
+  allDay: boolean;
+  setAllDay: (v: boolean) => void;
+  eventDate: string;
+  setEventDate: (v: string) => void;
+  endEventDate: string;
+  setEndEventDate: (v: string) => void;
+  startTime: string;
+  setStartTime: (v: string) => void;
+  endTime: string;
+  setEndTime: (v: string) => void;
+  color: string;
+  setColor: (v: string) => void;
+}
+
+function ActivityPlanFields(p: ActivityPlanFieldsProps) {
+  const activity = p.activities.find((a) => a.id === p.activityId);
+  const effectiveColor = p.color || activity?.color || '#3b7dff';
+  // Hedef yalnızca sayısal metriklerde anlamlı; "hangi parça" bir hedef değil.
+  const targetMetrics = (activity?.metrics ?? []).filter((m) => metricIsNumeric(m.kind));
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+          Aktivite
+        </label>
+        <select
+          value={p.activityId}
+          onChange={(e) => p.setActivityId(e.target.value)}
+          required
+          className={INPUT}
+        >
+          <option value="">Aktivite seç…</option>
+          {/* Spor ve hobi ayrı sayfalarda yaşıyor; listede de ayrı gruplansın. */}
+          {ACTIVITY_CATEGORIES.map((c) => {
+            const inCategory = p.activities.filter((a) => !a.archived && a.category === c);
+            if (inCategory.length === 0) return null;
+            return (
+              <optgroup key={c} label={ACTIVITY_CATEGORY_LABEL[c]}>
+                {inCategory.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </optgroup>
+            );
+          })}
+        </select>
+        {p.activities.length === 0 && (
+          <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+            Henüz aktivite tanımlanmadı.{' '}
+            <a href="/sports" className="underline">
+              Spor
+            </a>{' '}
+            ya da{' '}
+            <a href="/hobbies" className="underline">
+              Hobi
+            </a>{' '}
+            sayfasından ekleyebilirsin.
+          </p>
+        )}
+      </div>
+
+      {activity && targetMetrics.length > 0 && (
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+            Hedef{' '}
+            <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+              (opsiyonel)
+            </span>
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {targetMetrics.map((m) => {
+              const unit = unitOf(m);
+              return (
+                <div key={m.id}>
+                  <label className={TIME_LABEL}>
+                    {m.label}
+                    {unit && (
+                      <span className="ml-1 text-slate-400 dark:text-slate-500">({unit})</span>
+                    )}
+                  </label>
+                  <input
+                    inputMode="decimal"
+                    value={p.targets[m.id] ?? ''}
+                    onChange={(e) =>
+                      p.setTargets({
+                        ...p.targets,
+                        [m.id]: e.target.value.replace(/[^0-9.,]/g, ''),
+                      })
+                    }
+                    placeholder="—"
+                    className={INPUT}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Renk (opsiyonel — aktivite rengini geçersiz kılar) */}
+      <div className="flex items-center gap-3">
+        <ColorPicker value={effectiveColor} onChange={p.setColor} label="Renk" />
+        <span className="text-sm text-slate-600 dark:text-slate-300">
+          Renk{' '}
+          <span className="text-xs text-slate-400 dark:text-slate-500">
+            (boşsa aktivite rengi)
+          </span>
+        </span>
+        {p.color && (
+          <button
+            type="button"
+            onClick={() => p.setColor('')}
+            className={
+              'text-xs text-slate-500 hover:underline rounded px-1 ' +
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ' +
+              'dark:text-slate-400 dark:focus-visible:ring-offset-slate-800'
+            }
+          >
+            Sıfırla
+          </button>
+        )}
+      </div>
+
+      <TimeRangeFields
+        allDay={p.allDay}
+        setAllDay={p.setAllDay}
+        eventDate={p.eventDate}
+        setEventDate={p.setEventDate}
+        endEventDate={p.endEventDate}
+        setEndEventDate={p.setEndEventDate}
+        startTime={p.startTime}
+        setStartTime={p.setStartTime}
+        endTime={p.endTime}
+        setEndTime={p.setEndTime}
+      />
+
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+          Tamamlanma{' '}
+          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+            (kayıt girilince kendiliğinden %100 olur)
+          </span>
+        </label>
+        <select
+          value={p.completion}
+          onChange={(e) => p.setCompletion(Number(e.target.value))}
+          className={INPUT_DATE}
+        >
+          {COMPLETION_STEPS.map((c) => (
+            <option key={c} value={c}>
+              %{c}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+// ---- Antrenman Planı alanları (spor) ----
+interface WorkoutPlanFieldsProps {
+  templates: WorkoutTemplate[];
+  templateId: string;
+  setTemplateId: (v: string) => void;
+  /** Düzenlenen planın şablonu silinmişse eski adı listede görünsün. */
+  fallbackName?: string;
+  completion: number;
+  setCompletion: (v: number) => void;
+  allDay: boolean;
+  setAllDay: (v: boolean) => void;
+  eventDate: string;
+  setEventDate: (v: string) => void;
+  endEventDate: string;
+  setEndEventDate: (v: string) => void;
+  startTime: string;
+  setStartTime: (v: string) => void;
+  endTime: string;
+  setEndTime: (v: string) => void;
+  color: string;
+  setColor: (v: string) => void;
+}
+
+function WorkoutPlanFields(p: WorkoutPlanFieldsProps) {
+  const template = p.templates.find((t) => t.id === p.templateId);
+  const effectiveColor = p.color || WORKOUT_COLOR;
+  const orphan = !!p.templateId && !template && !!p.fallbackName;
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+          Antrenman şablonu
+        </label>
+        <select
+          value={p.templateId}
+          onChange={(e) => p.setTemplateId(e.target.value)}
+          required
+          className={INPUT}
+        >
+          <option value="">Şablon seç…</option>
+          {orphan && <option value={p.templateId}>{p.fallbackName} (silinmiş şablon)</option>}
+          {p.templates.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        {template && (
+          <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+            {templateSummary(template)}
+          </p>
+        )}
+        {p.templates.length === 0 && (
+          <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+            Henüz şablon yok.{' '}
+            <a href="/sports" className="underline">
+              Spor
+            </a>{' '}
+            sayfasından oluşturabilirsin.
+          </p>
+        )}
+      </div>
+
+      <div className="flex items-center gap-3">
+        <ColorPicker value={effectiveColor} onChange={p.setColor} label="Renk" />
+        <span className="text-sm text-slate-600 dark:text-slate-300">Renk</span>
+        {p.color && (
+          <button
+            type="button"
+            onClick={() => p.setColor('')}
+            className={
+              'text-xs text-slate-500 hover:underline rounded px-1 ' +
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ' +
+              'dark:text-slate-400 dark:focus-visible:ring-offset-slate-800'
+            }
+          >
+            Sıfırla
+          </button>
+        )}
+      </div>
+
+      <TimeRangeFields
+        allDay={p.allDay}
+        setAllDay={p.setAllDay}
+        eventDate={p.eventDate}
+        setEventDate={p.setEventDate}
+        endEventDate={p.endEventDate}
+        setEndEventDate={p.setEndEventDate}
+        startTime={p.startTime}
+        setStartTime={p.setStartTime}
+        endTime={p.endTime}
+        setEndTime={p.setEndTime}
+      />
+
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
+          Tamamlanma{' '}
+          <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
+            (antrenman kaydedilince kendiliğinden %100 olur)
           </span>
         </label>
         <select

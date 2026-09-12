@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { useSessions } from './useSessions';
+import { useStatsSessions } from './useStatsSessions';
 import { computeRecords } from '../lib/records';
 import {
   detectBrokenRecords,
@@ -18,7 +18,7 @@ export interface RecordAlert extends BrokenRecord {
 // böylece ilk açılışta veya sayfa yenilemede sahte bildirim çıkmaz.
 export function useRecordAlerts() {
   const { user } = useAuth();
-  const { sessions, loading } = useSessions();
+  const { sessions, loading } = useStatsSessions();
   const [alerts, setAlerts] = useState<RecordAlert[]>([]);
   const idRef = useRef(0);
 

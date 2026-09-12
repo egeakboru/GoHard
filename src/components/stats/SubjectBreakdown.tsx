@@ -24,13 +24,14 @@ export default function SubjectBreakdown({ subjects, agg, colorMap }: Props) {
       privateSec: agg.privateBySubject[s.id] || 0,
       questions: agg.questionsBySubject[s.id] || 0,
       correct: agg.correctBySubject[s.id] || 0,
+      graded: agg.gradedBySubject[s.id] || 0,
     }))
     .filter((r) => (metric === 'time' ? r.sec > 0 : r.questions > 0))
     .sort((a, b) => (metric === 'time' ? b.sec - a.sec : b.questions - a.questions));
 
   const maxValue = Math.max(1, ...rows.map((r) => (metric === 'time' ? r.sec : r.questions)));
   const totalValue = Math.max(1, metric === 'time' ? agg.totalSec : agg.totalQuestions);
-  // Özel derste soru yok → taralı ayrım yalnızca süre metriğinde görünür.
+  // Ders dinlemede soru yok → taralı ayrım yalnızca süre metriğinde görünür.
   const showPrivateLegend = metric === 'time' && rows.some((r) => r.privateSec > 0);
 
   // Doğruluk chip'i renk kodu: ≥%80 iyi, %50-79 orta, <%50 zayıf.
@@ -58,7 +59,7 @@ export default function SubjectBreakdown({ subjects, agg, colorMap }: Props) {
         </p>
       ) : (
         <ul className="space-y-3">
-          {rows.map(({ subject, sec, privateSec, questions, correct }) => {
+          {rows.map(({ subject, sec, privateSec, questions, correct, graded }) => {
             const value = metric === 'time' ? sec : questions;
             const valueLabel =
               metric === 'time' ? formatHours(sec) : `${questions.toLocaleString('tr-TR')} soru`;
@@ -78,14 +79,14 @@ export default function SubjectBreakdown({ subjects, agg, colorMap }: Props) {
                     <span className="truncate">{subject.name}</span>
                   </span>
                   <span className="flex items-center gap-2.5 shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                    {questions > 0 && (
+                    {graded > 0 && (
                       <span
-                        title={`${correct} / ${questions} soru`}
+                        title={`${correct} / ${graded} soru`}
                         className={`rounded-full border px-2 py-0.5 font-medium tabular-nums ${accuracyChipClass(
-                          Math.round((correct / questions) * 100),
+                          Math.round((correct / graded) * 100),
                         )}`}
                       >
-                        %{Math.round((correct / questions) * 100)} doğru
+                        %{Math.round((correct / graded) * 100)} doğru
                       </span>
                     )}
                     <span className="font-medium text-slate-700 tabular-nums dark:text-slate-200">
@@ -102,7 +103,7 @@ export default function SubjectBreakdown({ subjects, agg, colorMap }: Props) {
                     style={{ width: `${(value / maxValue) * 100}%`, backgroundColor: color }}
                     title={
                       privatePct > 0
-                        ? `${formatHours(sec)} · özel ders ${formatHours(privateSec)}`
+                        ? `${formatHours(sec)} · ders dinleme ${formatHours(privateSec)}`
                         : undefined
                     }
                   >
@@ -129,7 +130,7 @@ export default function SubjectBreakdown({ subjects, agg, colorMap }: Props) {
             className="inline-block w-3 h-3 rounded-sm ring-1 ring-inset ring-slate-300 dark:ring-slate-600"
             style={{ background: stripedFill(FALLBACK_COLOR) }}
           />
-          Taralı bölüm özel ders süresidir.
+          Taralı bölüm ders dinleme süresidir.
         </p>
       )}
     </section>

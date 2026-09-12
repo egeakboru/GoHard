@@ -19,7 +19,7 @@ export default function QuestionsFocusDetails({ buckets, agg }: Props) {
     return { qDays: qDays.length, best };
   }, [buckets]);
 
-  const wrong = agg.totalQuestions - agg.totalCorrect;
+  const wrong = agg.gradedQuestions - agg.totalCorrect;
   const secPerQuestion =
     agg.totalQuestions > 0 ? agg.questionSec / agg.totalQuestions : 0;
   const avgPerActiveDay = m.qDays > 0 ? agg.totalQuestions / m.qDays : 0;
@@ -56,7 +56,7 @@ export default function QuestionsFocusDetails({ buckets, agg }: Props) {
         <Tile
           label="Doğru / Yanlış"
           value={
-            agg.totalQuestions > 0
+            agg.gradedQuestions > 0
               ? `${agg.totalCorrect.toLocaleString('tr-TR')} / ${wrong.toLocaleString('tr-TR')}`
               : '—'
           }
@@ -91,12 +91,23 @@ export default function QuestionsFocusDetails({ buckets, agg }: Props) {
                   />
                 );
               }
-              const pct = Math.round((b.correctCount / b.questionCount) * 100);
+              if (b.gradedCount === 0) {
+                return (
+                  <div
+                    key={b.key}
+                    className="w-7 h-7 rounded flex items-center justify-center text-[9px] font-semibold text-slate-400 bg-slate-100 dark:bg-slate-700/60 dark:text-slate-500"
+                    title={`${fmtDay(b.date)}: ${b.questionCount} soru, sonuç bekleniyor`}
+                  >
+                    ?
+                  </div>
+                );
+              }
+              const pct = Math.round((b.correctCount / b.gradedCount) * 100);
               return (
                 <div
                   key={b.key}
                   className={`w-7 h-7 rounded flex items-center justify-center text-[9px] font-semibold tabular-nums ${cellClass(pct)}`}
-                  title={`${fmtDay(b.date)}: %${pct} doğru (${b.correctCount}/${b.questionCount})`}
+                  title={`${fmtDay(b.date)}: %${pct} doğru (${b.correctCount}/${b.gradedCount})`}
                 >
                   {pct}
                 </div>

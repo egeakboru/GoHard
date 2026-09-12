@@ -1,20 +1,36 @@
 import { useMemo, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Timestamp } from 'firebase/firestore';
 import { useAuth } from '../auth/AuthContext';
 import { useSubjects } from '../hooks/useSubjects';
 import { useSources } from '../hooks/useSources';
 import { useTutors } from '../hooks/useTutors';
+import { useStatsSettings } from '../hooks/useStatsSettings';
 import SubjectSelect from '../components/SubjectSelect';
 import SourceSelect from '../components/SourceSelect';
 import TutorSelect from '../components/TutorSelect';
-import { saveSession } from '../lib/db';
-import { formatDuration } from '../lib/time';
-import { inputBase, pressable, focusRingNeutral } from '../lib/ui';
-import { Timestamp } from 'firebase/firestore';
+import LecturePlacePicker from '../components/LecturePlacePicker';
+import LessonPicker from '../components/LessonPicker';
+import ExamEntryFields from '../components/exams/ExamEntryFields';
+import { addExam, saveLectureLessons, saveSession } from '../lib/db';
 import {
+  lessonCountTotal,
+  lessonList,
+  lessonMinutesFor,
+  type LessonCounts,
+} from '../lib/lessons';
+import { formatDuration, formatHours } from '../lib/time';
+import { inputBase, pressable, focusRingNeutral } from '../lib/ui';
+import {
+  LECTURE_PLACE_LABEL,
   SESSION_TYPE_LABEL,
-  typeHasQuestions,
+  isPrivateLesson,
   isQuestionTopic,
+  placeHasLessons,
+  typeHasQuestions,
+  type ExamKind,
+  type ExamPlace,
+  type LecturePlace,
   type PauseInterval,
   type SessionPauseRecord,
   type SessionType,
@@ -28,6 +44,8 @@ interface NavState {
   pauses?: PauseInterval[];
 }
 
+const LABEL = 'block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200';
+
 export default function FinishSession() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -37,6 +55,12 @@ export default function FinishSession() {
   const { subjects } = useSubjects();
   const { sources } = useSources();
   const { tutors } = useTutors();
+  const { settings } = useStatsSettings();
+  const [lecturePlace, setLecturePlace] = useState<LecturePlace | null>(null);
+  const [lessons, setLessons] = useState<LessonCounts>({});
+  const [examKind, setExamKind] = useState<ExamKind>('tyt');
+  const [examPlace, setExamPlace] = useState<ExamPlace>('home');
+  const [examName, setExamName] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [topicSourceId, setTopicSourceId] = useState('');
@@ -55,8 +79,12 @@ export default function FinishSession() {
   if (!state) return <Navigate to="/" replace />;
 
   const isQuestion = typeHasQuestions(state.type);
-  const isPrivate = state.type === 'private';
+  const isLecture = isPrivateLesson(state.type);
+  const isMock = state.type === 'mock';
   const isCombined = isQuestionTopic(state.type);
+  // Okul ve dershanede tek ders yerine ders ders sayı girilir.
+  const lessonPlace = isLecture && placeHasLessons(lecturePlace) ? lecturePlace : null;
+  const lessonMin = lessonPlace ? lessonMinutesFor(lessonPlace, settings) : 0;
   const pauseRecords: SessionPauseRecord[] = (state.pauses ?? [])
     .filter((p) => p.resumedAt !== null)
     .map((p) => ({
@@ -64,43 +92,103 @@ export default function FinishSession() {
       resumedAt: Timestamp.fromMillis(p.resumedAt as number),
     }));
 
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user) return;
-    if (!subjectId) {
-      setError('Lütfen ders seç.');
-      return;
-    }
-    const q = isQuestion ? Number(questionCount || 0) : undefined;
-    const c = isQuestion ? Number(correctCount || 0) : undefined;
-    if (isQuestion && q !== undefined && c !== undefined && c > q) {
-      setError('Doğru sayısı, soru sayısından büyük olamaz.');
-      return;
-    }
+  const run = async (save: () => Promise<unknown>, next: string) => {
     setBusy(true);
     setError(null);
     try {
-      await saveSession(user.uid, {
-        type: state.type,
-        entryMode: 'timer',
-        subjectId,
-        sourceId: sourceId || undefined,
-        topicSourceId: isCombined && topicSourceId ? topicSourceId : undefined,
-        startedAt: new Date(state.startedAtMs),
-        endedAt: new Date(state.endedAtMs),
-        durationSec: state.durationSec,
-        questionCount: q,
-        correctCount: c,
-        note,
-        pauses: pauseRecords.length > 0 ? pauseRecords : undefined,
-        tutorId: isPrivate && tutorId ? tutorId : undefined,
-      });
-      navigate('/history');
+      await save();
+      navigate(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Kaydedilemedi');
     } finally {
       setBusy(false);
     }
+  };
+
+  const onSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    const uid = user.uid;
+    const startedAt = new Date(state.startedAtMs);
+    const endedAt = new Date(state.endedAtMs);
+
+    if (isMock) {
+      // Deneme tek yerde tutulur: Deneme sayfasına düşer, istatistiğe oradan yansır.
+      await run(
+        () =>
+          addExam(uid, {
+            kind: examKind,
+            place: examPlace,
+            name: examName,
+            takenAt: startedAt,
+            results: {},
+            note,
+            syncStats: true,
+            durationSec: state.durationSec,
+            startedAt,
+            endedAt,
+          }),
+        '/exams',
+      );
+      return;
+    }
+
+    if (lessonPlace) {
+      const list = lessonList(lessons);
+      if (list.length === 0) return setError('En az bir ders seç.');
+      const lessonSec = lessonCountTotal(lessons) * lessonMin * 60;
+      if (lessonSec > state.durationSec) {
+        return setError(
+          `Ders süresi (${formatHours(lessonSec)}) oturum süresini (${formatHours(state.durationSec)}) aşıyor.`,
+        );
+      }
+      await run(
+        () =>
+          saveLectureLessons(
+            uid,
+            {
+              type: state.type,
+              entryMode: 'timer',
+              startedAt,
+              endedAt,
+              note,
+              pauses: pauseRecords.length > 0 ? pauseRecords : undefined,
+              lecturePlace: lessonPlace,
+            },
+            list,
+            lessonMin,
+          ),
+        '/manage?tab=history',
+      );
+      return;
+    }
+
+    if (!subjectId) return setError('Lütfen ders seç.');
+    const q = isQuestion ? Number(questionCount || 0) : undefined;
+    const c = isQuestion ? Number(correctCount || 0) : undefined;
+    if (isQuestion && q !== undefined && c !== undefined && c > q) {
+      return setError('Doğru sayısı, soru sayısından büyük olamaz.');
+    }
+    await run(
+      () =>
+        saveSession(uid, {
+          type: state.type,
+          entryMode: 'timer',
+          subjectId,
+          sourceId: sourceId || undefined,
+          topicSourceId: isCombined && topicSourceId ? topicSourceId : undefined,
+          startedAt,
+          endedAt,
+          durationSec: state.durationSec,
+          questionCount: q,
+          correctCount: c,
+          note,
+          pauses: pauseRecords.length > 0 ? pauseRecords : undefined,
+          lecturePlace: isLecture && lecturePlace ? lecturePlace : undefined,
+          tutorId: isLecture && lecturePlace === 'private' && tutorId ? tutorId : undefined,
+        }),
+      '/manage?tab=history',
+    );
   };
 
   return (
@@ -118,87 +206,102 @@ export default function FinishSession() {
         </p>
 
         <form onSubmit={onSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-              Ders
-            </label>
-            <SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectId} required />
-            {subjects.length === 0 && (
-              <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
-                Henüz ders eklenmedi. Önce <a href="/manage" className="underline">Yönet</a> sayfasından ekle.
-              </p>
-            )}
-          </div>
-
-          {isPrivate ? (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                Hoca
-              </label>
-              <TutorSelect tutors={tutors} value={tutorId} onChange={setTutorId} />
-              {tutors.length === 0 && (
-                <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
-                  Henüz hoca eklenmedi. <a href="/manage" className="underline">Yönet</a> sayfasından ekleyebilirsin.
-                </p>
-              )}
-            </div>
-          ) : isCombined ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                  Kaynak (Soru)
-                </label>
-                <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                  Kaynak (Konu)
-                </label>
-                <SourceSelect sources={sources} value={topicSourceId} onChange={setTopicSourceId} subjectId={subjectId} />
-              </div>
-            </div>
+          {isMock ? (
+            <ExamEntryFields
+              kind={examKind}
+              onKindChange={setExamKind}
+              place={examPlace}
+              onPlaceChange={setExamPlace}
+              name={examName}
+              onNameChange={setExamName}
+            />
           ) : (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                Kaynak {isQuestion ? '' : '(opsiyonel)'}
-              </label>
-              <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
-            </div>
-          )}
+            <>
+              {/* Ders dinlemede sıra: yer (opsiyonel) → ders(ler) → özel dersse hoca. */}
+              {isLecture && (
+                <LecturePlacePicker value={lecturePlace} onChange={setLecturePlace} />
+              )}
 
-          {isQuestion && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                  Soru Sayısı
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={questionCount}
-                  onChange={(e) => setQuestionCount(e.target.value)}
-                  className={inputBase}
+              {lessonPlace ? (
+                <LessonPicker
+                  subjects={subjects}
+                  value={lessons}
+                  onChange={setLessons}
+                  lessonMin={lessonMin}
+                  spanSec={state.durationSec}
+                  placeLabel={LECTURE_PLACE_LABEL[lessonPlace]}
                 />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                  Doğru
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={correctCount}
-                  onChange={(e) => setCorrectCount(e.target.value)}
-                  className={inputBase}
-                />
-              </div>
-            </div>
+              ) : (
+                <div>
+                  <label className={LABEL}>Ders</label>
+                  <SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectId} required />
+                  {subjects.length === 0 && (
+                    <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+                      Henüz ders eklenmedi. Önce <a href="/manage?tab=library" className="underline">Yönet</a> sayfasından ekle.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {isLecture ? (
+                lecturePlace === 'private' ? (
+                  <div>
+                    <label className={LABEL}>Hoca</label>
+                    <TutorSelect tutors={tutors} value={tutorId} onChange={setTutorId} />
+                    {tutors.length === 0 && (
+                      <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+                        Henüz hoca eklenmedi. <a href="/manage?tab=library" className="underline">Yönet</a> sayfasından ekleyebilirsin.
+                      </p>
+                    )}
+                  </div>
+                ) : null
+              ) : isCombined ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={LABEL}>Kaynak (Soru)</label>
+                    <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Kaynak (Konu)</label>
+                    <SourceSelect sources={sources} value={topicSourceId} onChange={setTopicSourceId} subjectId={subjectId} />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className={LABEL}>Kaynak {isQuestion ? '' : '(opsiyonel)'}</label>
+                  <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+                </div>
+              )}
+
+              {isQuestion && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={LABEL}>Soru Sayısı</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={questionCount}
+                      onChange={(e) => setQuestionCount(e.target.value)}
+                      className={inputBase}
+                    />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Doğru</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={correctCount}
+                      onChange={(e) => setCorrectCount(e.target.value)}
+                      className={inputBase}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-              Not (opsiyonel)
-            </label>
+            <label className={LABEL}>Not (opsiyonel)</label>
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}

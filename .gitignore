@@ -11,3 +11,8 @@ dist-ssr
 .idea
 tsconfig.tsbuildinfo
 .claude/settings.local.json
+
+# Firebase service account key + veri dökümleri - asla commitlenmemeli
+serviceAccountKey.json
+*-firebase-adminsdk-*.json
+firestore-export-*.json

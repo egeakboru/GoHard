@@ -2,11 +2,17 @@ import { useMemo } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import {
   deleteCalendarItem,
+  setActivityPlanCompletion,
   setStudyPlanCompletion,
   setTaskCompleted,
+  setWorkoutPlanCompletion,
+  unlinkActivityPlan,
+  unlinkWorkoutPlan,
 } from '../../lib/db';
 import { formatDayHeader, formatTimeOfDay } from '../../lib/calendar';
 import { colorForSubject } from '../../lib/colors';
+import { activityColor, formatAggregate } from '../../lib/activities';
+import { WORKOUT_COLOR, formatItemTarget } from '../../lib/workout';
 import { filterTreeBySelection } from './optionUtils';
 import { useModalMount } from './useModalMount';
 import { inputBase } from '../../lib/ui';
@@ -14,14 +20,19 @@ import {
   COMPLETION_STEPS,
   SESSION_TYPE_LABEL,
   isQuestionTopic,
+  ACTIVITY_CATEGORY_LABEL,
 } from '../../types';
 import type {
+  Activity,
+  CalendarActivityPlan,
   CalendarItem,
   CalendarOption,
   CalendarStudyPlan,
+  CalendarWorkoutPlan,
   EventTemplate,
   Source,
   Subject,
+  WorkoutTemplate,
 } from '../../types';
 
 const PRIMARY_BTN =
@@ -43,6 +54,13 @@ const CLOSE_BTN =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ' +
   'dark:text-slate-400 dark:hover:text-slate-200 dark:focus-visible:ring-offset-slate-800';
 
+const OUTLINE_BTN =
+  'px-4 py-2 rounded-lg text-sm font-medium border border-slate-300 text-slate-700 ' +
+  'transition-[transform,background-color] duration-150 ease-out-quart ' +
+  'hover:bg-slate-50 active:scale-[0.98] ' +
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ' +
+  'dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700 dark:focus-visible:ring-offset-slate-800';
+
 const LINK_BTN =
   'text-xs text-brand-600 hover:underline ' +
   'transition-colors duration-150 rounded px-1 ' +
@@ -54,9 +72,17 @@ interface Props {
   templatesById: Record<string, EventTemplate>;
   subjects: Subject[];
   sources: Source[];
+  activities: Activity[];
+  workoutTemplates: WorkoutTemplate[];
   onClose: () => void;
   onEdit: (item: CalendarItem) => void;
   onEditTemplate?: (template: EventTemplate) => void;
+  /** "Yaptım" → aktivite kayıt formunu plandan doldurarak açar. */
+  onLogActivity?: (plan: CalendarActivityPlan) => void;
+  /** Antrenman planı: Spor sayfasında canlı antrenmanı başlatır. */
+  onStartWorkout?: (plan: CalendarWorkoutPlan) => void;
+  /** Antrenman planı: geçmiş antrenman formunu plandan doldurarak açar. */
+  onLogWorkout?: (plan: CalendarWorkoutPlan) => void;
 }
 
 export default function ItemDetailModal({
@@ -64,9 +90,14 @@ export default function ItemDetailModal({
   templatesById,
   subjects,
   sources,
+  activities,
+  workoutTemplates,
   onClose,
   onEdit,
   onEditTemplate,
+  onLogActivity,
+  onStartWorkout,
+  onLogWorkout,
 }: Props) {
   const { user } = useAuth();
   const mounted = useModalMount(true);
@@ -82,24 +113,60 @@ export default function ItemDetailModal({
     return m;
   }, [sources]);
 
+  const activitiesById = useMemo(() => {
+    const m: Record<string, Activity> = {};
+    activities.forEach((a) => (m[a.id] = a));
+    return m;
+  }, [activities]);
+
   const template =
     item.kind === 'event' && item.templateId ? templatesById[item.templateId] : undefined;
   const planSubject = item.kind === 'studyPlan' ? subjectsById[item.subjectId] : undefined;
+  const planActivity =
+    item.kind === 'activityPlan' ? activitiesById[item.activityId] : undefined;
+  const planTemplate =
+    item.kind === 'workoutPlan'
+      ? workoutTemplates.find((t) => t.id === item.templateId)
+      : undefined;
 
-  const displayTitle =
-    item.kind === 'event'
-      ? (template?.name ?? item.title ?? 'Etkinlik')
-      : item.kind === 'task'
-        ? item.title
-        : (planSubject?.name ?? 'Bilinmeyen ders');
-  const displayColor =
-    item.kind === 'event'
-      ? (item.color || template?.color || '#3b7dff')
-      : item.kind === 'task'
-        ? (item.color ?? '#3b7dff')
-        : (item.color || colorForSubject(planSubject));
-  const kindLabel =
-    item.kind === 'event' ? 'Etkinlik' : item.kind === 'task' ? 'Görev' : 'Ders Programı';
+  // Dört tür oldu; iç içe üçlü koşul yerine tek switch daha okunur.
+  const { displayTitle, displayColor, kindLabel } = (() => {
+    switch (item.kind) {
+      case 'event':
+        return {
+          displayTitle: template?.name ?? item.title ?? 'Etkinlik',
+          displayColor: item.color || template?.color || '#3b7dff',
+          kindLabel: 'Etkinlik',
+        };
+      case 'task':
+        return {
+          displayTitle: item.title,
+          displayColor: item.color ?? '#3b7dff',
+          kindLabel: 'Görev',
+        };
+      case 'activityPlan':
+        return {
+          displayTitle: planActivity?.name ?? 'Silinmiş aktivite',
+          displayColor: item.color || activityColor(planActivity),
+          // Rozet planın hangi sayfaya ait olduğunu söyler: Spor mu, Hobi mi.
+          kindLabel: planActivity
+            ? ACTIVITY_CATEGORY_LABEL[planActivity.category]
+            : 'Aktivite',
+        };
+      case 'workoutPlan':
+        return {
+          displayTitle: planTemplate?.name ?? item.name,
+          displayColor: item.color || WORKOUT_COLOR,
+          kindLabel: 'Antrenman',
+        };
+      default:
+        return {
+          displayTitle: planSubject?.name ?? 'Bilinmeyen ders',
+          displayColor: item.color || colorForSubject(planSubject),
+          kindLabel: 'Ders Programı',
+        };
+    }
+  })();
 
   const onDelete = async () => {
     if (!user) return;
@@ -160,6 +227,19 @@ export default function ItemDetailModal({
               item={item}
               subjectsById={subjectsById}
               sourcesById={sourcesById}
+            />
+          ) : item.kind === 'activityPlan' ? (
+            <ActivityPlanDetailBody
+              item={item}
+              activity={planActivity}
+              onLogActivity={onLogActivity}
+            />
+          ) : item.kind === 'workoutPlan' ? (
+            <WorkoutPlanDetailBody
+              item={item}
+              template={planTemplate}
+              onStart={onStartWorkout}
+              onLog={onLogWorkout}
             />
           ) : (
             <TaskDetailBody item={item} onToggleComplete={onToggleComplete} />
@@ -479,5 +559,255 @@ function DetailField({ label, value }: { label: string; value: string }) {
       <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">{label}</p>
       <p className="text-sm dark:text-slate-200 break-words">{value}</p>
     </div>
+  );
+}
+
+interface ActivityPlanBodyProps {
+  item: CalendarActivityPlan;
+  activity?: Activity;
+  onLogActivity?: (plan: CalendarActivityPlan) => void;
+}
+
+function ActivityPlanDetailBody({ item, activity, onLogActivity }: ActivityPlanBodyProps) {
+  const { user } = useAuth();
+  const start = item.startsAt.toDate();
+  const end = item.endsAt.toDate();
+  const completion = item.completion ?? 0;
+  const linked = !!item.logId;
+
+  const targetRows = (activity?.metrics ?? []).filter(
+    (m) => item.targets?.[m.id] !== undefined,
+  );
+
+  const onChangeCompletion = async (v: number) => {
+    if (!user) return;
+    await setActivityPlanCompletion(user.uid, item.id, v);
+  };
+
+  const onUnlink = async () => {
+    if (!user) return;
+    if (!confirm('Bu planın kayıt bağlantısı kaldırılsın mı? Kayıt silinmez.')) return;
+    await unlinkActivityPlan(user.uid, item.id);
+  };
+
+  return (
+    <>
+      <div>
+        <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Zaman</p>
+        {item.allDay ? (
+          <p className="text-sm dark:text-slate-200">
+            {formatDayHeader(start)}
+            {start.toDateString() !== end.toDateString() && ` - ${formatDayHeader(end)}`}
+            <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">(Tüm gün)</span>
+          </p>
+        ) : (
+          <p className="text-sm dark:text-slate-200">
+            {formatDayHeader(start)} · {formatTimeOfDay(start)} - {formatTimeOfDay(end)}
+          </p>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <DetailField label="Aktivite" value={activity?.name ?? 'Silinmiş aktivite'} />
+        {targetRows.map((m) => (
+          <DetailField
+            key={m.id}
+            label={`Hedef · ${m.label}`}
+            value={formatAggregate(m, item.targets?.[m.id] ?? null)}
+          />
+        ))}
+      </div>
+
+      {item.note && (
+        <div>
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Not</p>
+          <p className="text-sm text-slate-700 whitespace-pre-wrap dark:text-slate-200">
+            {item.note}
+          </p>
+        </div>
+      )}
+
+      {/* Plan ↔ kayıt bağı: "planladım" ile "yaptım" arasındaki köprü. */}
+      {linked ? (
+        <div className="rounded-xl bg-emerald-50 px-3 py-2 flex items-center justify-between gap-3 dark:bg-emerald-500/10">
+          <span className="text-sm text-emerald-700 dark:text-emerald-300">
+            ✓ Bu plan gerçekleşti ve bir kayda bağlandı.
+          </span>
+          <button type="button" onClick={onUnlink} className={LINK_BTN}>
+            Bağlantıyı kaldır
+          </button>
+        </div>
+      ) : (
+        activity &&
+        onLogActivity && (
+          <button
+            type="button"
+            onClick={() => onLogActivity(item)}
+            className={`${PRIMARY_BTN} w-full`}
+          >
+            Yaptım, kaydet
+          </button>
+        )
+      )}
+
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Tamamlanma</p>
+          <span className="text-sm font-semibold tabular-nums dark:text-slate-100">
+            %{completion}
+          </span>
+        </div>
+        <div className="h-2 rounded-full bg-slate-100 overflow-hidden dark:bg-slate-700">
+          <div
+            className="h-full bg-brand-500 rounded-full transition-[width] duration-200 ease-out-quart"
+            style={{ width: `${completion}%` }}
+          />
+        </div>
+        {!linked && (
+          <select
+            value={completion}
+            onChange={(e) => onChangeCompletion(Number(e.target.value))}
+            aria-label="Tamamlanma yüzdesi"
+            className={`${inputBase} mt-2 text-sm cursor-pointer`}
+          >
+            {COMPLETION_STEPS.map((c) => (
+              <option key={c} value={c}>
+                %{c}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+    </>
+  );
+}
+
+interface WorkoutPlanBodyProps {
+  item: CalendarWorkoutPlan;
+  template?: WorkoutTemplate;
+  onStart?: (plan: CalendarWorkoutPlan) => void;
+  onLog?: (plan: CalendarWorkoutPlan) => void;
+}
+
+function WorkoutPlanDetailBody({ item, template, onStart, onLog }: WorkoutPlanBodyProps) {
+  const { user } = useAuth();
+  const start = item.startsAt.toDate();
+  const end = item.endsAt.toDate();
+  const completion = item.completion ?? 0;
+  const linked = !!item.workoutId;
+
+  const onChangeCompletion = async (v: number) => {
+    if (!user) return;
+    await setWorkoutPlanCompletion(user.uid, item.id, v);
+  };
+
+  const onUnlink = async () => {
+    if (!user) return;
+    if (!confirm('Bu planın antrenman bağlantısı kaldırılsın mı? Antrenman silinmez.')) return;
+    await unlinkWorkoutPlan(user.uid, item.id);
+  };
+
+  return (
+    <>
+      <div>
+        <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Zaman</p>
+        {item.allDay ? (
+          <p className="text-sm dark:text-slate-200">
+            {formatDayHeader(start)}
+            {start.toDateString() !== end.toDateString() && ` - ${formatDayHeader(end)}`}
+            <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">(Tüm gün)</span>
+          </p>
+        ) : (
+          <p className="text-sm dark:text-slate-200">
+            {formatDayHeader(start)} · {formatTimeOfDay(start)} - {formatTimeOfDay(end)}
+          </p>
+        )}
+      </div>
+
+      <div>
+        <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Hareketler</p>
+        {template ? (
+          <ul className="text-sm space-y-0.5">
+            {template.items.map((it) => (
+              <li key={it.exerciseId} className="flex justify-between gap-3 dark:text-slate-200">
+                <span className="truncate">{it.name}</span>
+                <span className="shrink-0 text-slate-500 tabular-nums dark:text-slate-400">
+                  {formatItemTarget(it)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-amber-600 dark:text-amber-400">
+            Bu planın şablonu silinmiş. Yine de boş bir antrenman olarak başlatabilirsin.
+          </p>
+        )}
+      </div>
+
+      {item.note && (
+        <div>
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Not</p>
+          <p className="text-sm text-slate-700 whitespace-pre-wrap dark:text-slate-200">
+            {item.note}
+          </p>
+        </div>
+      )}
+
+      {/* Plan ↔ antrenman bağı: "planladım" ile "yaptım" arasındaki köprü. */}
+      {linked ? (
+        <div className="rounded-xl bg-emerald-50 px-3 py-2 flex items-center justify-between gap-3 dark:bg-emerald-500/10">
+          <span className="text-sm text-emerald-700 dark:text-emerald-300">
+            ✓ Bu antrenman yapıldı ve kaydedildi.
+          </span>
+          <button type="button" onClick={onUnlink} className={LINK_BTN}>
+            Bağlantıyı kaldır
+          </button>
+        </div>
+      ) : (
+        (onStart || onLog) && (
+          <div className="grid grid-cols-2 gap-2">
+            {onStart && (
+              <button type="button" onClick={() => onStart(item)} className={PRIMARY_BTN}>
+                Antrenmana başla
+              </button>
+            )}
+            {onLog && (
+              <button type="button" onClick={() => onLog(item)} className={OUTLINE_BTN}>
+                Yaptım, kaydet
+              </button>
+            )}
+          </div>
+        )
+      )}
+
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Tamamlanma</p>
+          <span className="text-sm font-semibold tabular-nums dark:text-slate-100">
+            %{linked ? 100 : completion}
+          </span>
+        </div>
+        <div className="h-2 rounded-full bg-slate-100 overflow-hidden dark:bg-slate-700">
+          <div
+            className="h-full bg-brand-500 rounded-full transition-[width] duration-200 ease-out-quart"
+            style={{ width: `${linked ? 100 : completion}%` }}
+          />
+        </div>
+        {!linked && (
+          <select
+            value={completion}
+            onChange={(e) => onChangeCompletion(Number(e.target.value))}
+            aria-label="Tamamlanma yüzdesi"
+            className={`${inputBase} mt-2 text-sm cursor-pointer`}
+          >
+            {COMPLETION_STEPS.map((c) => (
+              <option key={c} value={c}>
+                %{c}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+    </>
   );
 }

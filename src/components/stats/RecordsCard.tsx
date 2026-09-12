@@ -1,12 +1,15 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { computeRecords } from '../../lib/records';
-import RecordTiles from './RecordTiles';
+import RecordTiles, { PeriodRecordTiles } from './RecordTiles';
 import type { Session } from '../../types';
 
 interface Props {
   sessions: Session[];
 }
+
+const COLUMN_TITLE =
+  'text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2';
 
 // İstatistik sayfasında grafiklerin altında görünen "Rekorlar" özeti.
 // Tüm karta tıklanınca /records sayfasına gider.
@@ -36,26 +39,32 @@ export default function RecordsCard({ sessions }: Props) {
           Henüz rekor yok. Çalışmaya başlayınca en iyi günlerin burada görünecek.
         </p>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              Bu Hafta
-            </p>
-            <RecordTiles data={summary.week} />
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <p className={COLUMN_TITLE}>Bu Hafta</p>
+              <RecordTiles data={summary.week} />
+            </div>
+            <div>
+              <p className={COLUMN_TITLE}>Bu Ay</p>
+              <RecordTiles data={summary.month} />
+            </div>
+            <div>
+              <p className={COLUMN_TITLE}>Tüm Zamanlar</p>
+              <RecordTiles data={summary.allTime} />
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              Bu Ay
-            </p>
-            <RecordTiles data={summary.month} />
+          <div className="mt-4 grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2 dark:border-slate-700">
+            <div>
+              <p className={COLUMN_TITLE}>En çok çalışılan hafta</p>
+              <PeriodRecordTiles data={summary.bestWeek} kind="week" />
+            </div>
+            <div>
+              <p className={COLUMN_TITLE}>En çok çalışılan ay</p>
+              <PeriodRecordTiles data={summary.bestMonth} kind="month" />
+            </div>
           </div>
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              Tüm Zamanlar
-            </p>
-            <RecordTiles data={summary.allTime} />
-          </div>
-        </div>
+        </>
       )}
     </Link>
   );

@@ -1,4 +1,4 @@
-import type { BestDays } from '../../lib/records';
+import type { BestDays, BestPeriods } from '../../lib/records';
 import { formatDate, formatHours } from '../../lib/time';
 
 interface Props {
@@ -18,6 +18,39 @@ export default function RecordTiles({ data }: Props) {
         label="En çok soru"
         value={data.questions ? `${data.questions.value}` : '—'}
         sub={data.questions ? formatDate(data.questions.date) : null}
+      />
+    </div>
+  );
+}
+
+// "7–13 Eyl 2026" ya da "Eylül 2026".
+function periodLabel(start: Date, kind: 'week' | 'month'): string {
+  if (kind === 'month') {
+    return start.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+  }
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  const from = start.toLocaleDateString(
+    'tr-TR',
+    start.getMonth() === end.getMonth() ? { day: 'numeric' } : { day: 'numeric', month: 'short' },
+  );
+  const to = end.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `${from}–${to}`;
+}
+
+// En çok çalışılan hafta ya da ay (çalışma + soru).
+export function PeriodRecordTiles({ data, kind }: { data: BestPeriods; kind: 'week' | 'month' }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Tile
+        label="En çok çalışma"
+        value={data.studyTime ? formatHours(data.studyTime.value) : '—'}
+        sub={data.studyTime ? periodLabel(data.studyTime.start, kind) : null}
+      />
+      <Tile
+        label="En çok soru"
+        value={data.questions ? `${data.questions.value}` : '—'}
+        sub={data.questions ? periodLabel(data.questions.start, kind) : null}
       />
     </div>
   );

@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useCalendarItems } from '../hooks/useCalendarItems';
 import { useEventTemplates } from '../hooks/useEventTemplates';
 import { useSubjects } from '../hooks/useSubjects';
 import { useSources } from '../hooks/useSources';
+import { useActivities } from '../hooks/useActivities';
+import { useWorkoutTemplates } from '../hooks/useWorkoutTemplates';
 import CalendarHeader from '../components/calendar/CalendarHeader';
 import MonthView from '../components/calendar/MonthView';
 import WeekView from '../components/calendar/WeekView';
@@ -12,21 +15,29 @@ import ItemDetailModal from '../components/calendar/ItemDetailModal';
 import TemplateManagerModal from '../components/calendar/TemplateManagerModal';
 import TemplateFormModal from '../components/calendar/TemplateFormModal';
 import WeeklyGoalsCard from '../components/calendar/WeeklyGoalsCard';
+import LogFormModal from '../components/activities/LogFormModal';
 import type { CalendarView } from '../lib/calendar';
 import type {
+  Activity,
+  CalendarActivityPlan,
   CalendarEvent,
   CalendarItem,
   CalendarStudyPlan,
   CalendarTask,
+  CalendarWorkoutPlan,
   EventTemplate,
   Subject,
 } from '../types';
 
 export default function Calendar() {
-  const { events, tasks, studyPlans, loading } = useCalendarItems();
+  const { events, tasks, studyPlans, activityPlans, workoutPlans, loading } = useCalendarItems();
   const { templates, templatesById, loading: templatesLoading } = useEventTemplates();
   const { subjects, loading: subjectsLoading } = useSubjects();
   const { sources, loading: sourcesLoading } = useSources();
+  const { activities, loading: activitiesLoading } = useActivities();
+  const { templates: workoutTemplates, loading: workoutTemplatesLoading } =
+    useWorkoutTemplates();
+  const navigate = useNavigate();
 
   const subjectsById = useMemo(() => {
     const map: Record<string, Subject> = {};
@@ -35,6 +46,14 @@ export default function Calendar() {
     });
     return map;
   }, [subjects]);
+
+  const activitiesById = useMemo(() => {
+    const map: Record<string, Activity> = {};
+    activities.forEach((a) => {
+      map[a.id] = a;
+    });
+    return map;
+  }, [activities]);
 
   const [view, setView] = useState<CalendarView>('month');
   const [cursor, setCursor] = useState<Date>(new Date());
@@ -51,6 +70,9 @@ export default function Calendar() {
   const [templateBeingEdited, setTemplateBeingEdited] = useState<EventTemplate | undefined>(
     undefined,
   );
+
+  // "Yaptım" akışı: plandan doldurulmuş aktivite kayıt formu.
+  const [loggingPlan, setLoggingPlan] = useState<CalendarActivityPlan | null>(null);
 
   const openCreate = (date?: Date) => {
     setEditingItem(undefined);
@@ -73,6 +95,11 @@ export default function Calendar() {
     setTemplateFormOpen(true);
   };
 
+  const openLogFromPlan = (plan: CalendarActivityPlan) => {
+    setDetailItem(null);
+    setLoggingPlan(plan);
+  };
+
   const onMonthDayClick = (date: Date) => {
     setView('day');
     setCursor(date);
@@ -81,9 +108,39 @@ export default function Calendar() {
   const onEventClick = (ev: CalendarEvent) => setDetailItem(ev);
   const onTaskClick = (t: CalendarTask) => setDetailItem(t);
   const onStudyPlanClick = (p: CalendarStudyPlan) => setDetailItem(p);
+  const onActivityPlanClick = (p: CalendarActivityPlan) => setDetailItem(p);
+  const onWorkoutPlanClick = (p: CalendarWorkoutPlan) => setDetailItem(p);
+
+  // Antrenman ekranları Spor sayfasında yaşar; takvim yalnızca oraya yönlendirir.
+  const onStartWorkout = (plan: CalendarWorkoutPlan) =>
+    navigate(`/sports?plan=${plan.id}&action=start`);
+  const onLogWorkout = (plan: CalendarWorkoutPlan) =>
+    navigate(`/sports?plan=${plan.id}&action=log`);
 
   const isLoading =
-    loading || templatesLoading || subjectsLoading || sourcesLoading;
+    loading ||
+    templatesLoading ||
+    subjectsLoading ||
+    sourcesLoading ||
+    activitiesLoading ||
+    workoutTemplatesLoading;
+
+  const viewProps = {
+    cursor,
+    events,
+    tasks,
+    studyPlans,
+    activityPlans,
+    workoutPlans,
+    templatesById,
+    subjectsById,
+    activitiesById,
+    onEventClick,
+    onTaskClick,
+    onStudyPlanClick,
+    onActivityPlanClick,
+    onWorkoutPlanClick,
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6">
@@ -107,44 +164,11 @@ export default function Calendar() {
           role="status"
         />
       ) : view === 'month' ? (
-        <MonthView
-          cursor={cursor}
-          events={events}
-          tasks={tasks}
-          studyPlans={studyPlans}
-          templatesById={templatesById}
-          subjectsById={subjectsById}
-          onDayClick={onMonthDayClick}
-          onEventClick={onEventClick}
-          onTaskClick={onTaskClick}
-          onStudyPlanClick={onStudyPlanClick}
-        />
+        <MonthView {...viewProps} onDayClick={onMonthDayClick} />
       ) : view === 'week' ? (
-        <WeekView
-          cursor={cursor}
-          events={events}
-          tasks={tasks}
-          studyPlans={studyPlans}
-          templatesById={templatesById}
-          subjectsById={subjectsById}
-          onSlotClick={(d) => openCreate(d)}
-          onEventClick={onEventClick}
-          onTaskClick={onTaskClick}
-          onStudyPlanClick={onStudyPlanClick}
-        />
+        <WeekView {...viewProps} onSlotClick={(d) => openCreate(d)} />
       ) : (
-        <DayView
-          cursor={cursor}
-          events={events}
-          tasks={tasks}
-          studyPlans={studyPlans}
-          templatesById={templatesById}
-          subjectsById={subjectsById}
-          onSlotClick={(d) => openCreate(d)}
-          onEventClick={onEventClick}
-          onTaskClick={onTaskClick}
-          onStudyPlanClick={onStudyPlanClick}
-        />
+        <DayView {...viewProps} onSlotClick={(d) => openCreate(d)} />
       )}
 
       <ItemFormModal
@@ -153,6 +177,8 @@ export default function Calendar() {
         templates={templates}
         subjects={subjects}
         sources={sources}
+        activities={activities}
+        workoutTemplates={workoutTemplates}
         editing={editingItem}
         onClose={() => setFormOpen(false)}
       />
@@ -163,11 +189,23 @@ export default function Calendar() {
           templatesById={templatesById}
           subjects={subjects}
           sources={sources}
+          activities={activities}
+          workoutTemplates={workoutTemplates}
           onClose={() => setDetailItem(null)}
           onEdit={openEdit}
           onEditTemplate={openEditTemplate}
+          onLogActivity={openLogFromPlan}
+          onStartWorkout={onStartWorkout}
+          onLogWorkout={onLogWorkout}
         />
       )}
+
+      <LogFormModal
+        open={!!loggingPlan}
+        activity={loggingPlan ? (activitiesById[loggingPlan.activityId] ?? null) : null}
+        plan={loggingPlan}
+        onClose={() => setLoggingPlan(null)}
+      />
 
       <TemplateManagerModal
         open={templateManagerOpen}

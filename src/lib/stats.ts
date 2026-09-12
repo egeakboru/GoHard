@@ -1,26 +1,55 @@
-import { isPrivateLesson, typeHasQuestions, type Session } from '../types';
+import {
+  isPrivateLesson,
+  lectureBucketOf,
+  lecturePlaceOf,
+  typeHasQuestions,
+  type LectureBucket,
+  type Session,
+} from '../types';
 import { dateKey, daysAgo, startOfDay } from './time';
 
 const MS_PER_DAY = 86_400_000;
 
-/** Özel ders oturumlarını ayıklar ("özel dersi dahil etme" filtresi). */
-export function excludePrivate(sessions: Session[]): Session[] {
-  return sessions.filter((s) => !isPrivateLesson(s.type));
+/** Ders dinlemenin gizlenen yerlerini ayıklar (istatistikteki göster/gizle süzgeci). */
+export function excludeLectures(sessions: Session[], hidden: LectureBucket[]): Session[] {
+  if (hidden.length === 0) return sessions;
+  const set = new Set(hidden);
+  return sessions.filter((s) => {
+    const bucket = lectureBucketOf(s);
+    return !bucket || !set.has(bucket);
+  });
+}
+
+/** Doğru oranına katılan soru sayısı: denemede yalnızca sonucu girilen sorular. */
+function gradedOf(s: Session): number {
+  return s.gradedCount ?? (s.questionCount || 0);
+}
+
+/**
+ * Oturum sayısı. Okul/dershane günü ders ders ayrı kayıtlara bölünür; aynı
+ * grubun parçaları tek oturum sayılır.
+ */
+export function countSessions(sessions: Session[]): number {
+  const seen = new Set<string>();
+  for (const s of sessions) seen.add(s.lectureGroupId ?? s.id);
+  return seen.size;
 }
 
 export interface AggregateStats {
   totalSec: number;
   questionSec: number;
   topicSec: number;
-  privateSec: number; // toplamın özel derse düşen kısmı (totalSec içinde)
+  privateSec: number; // toplamın ders dinlemeye düşen kısmı (totalSec içinde)
   totalQuestions: number;
   totalCorrect: number;
+  gradedQuestions: number; // doğru oranının paydası (sonucu girilmemiş deneme hariç)
   sessionCount: number;
-  accuracy: number | null; // 0..1, null if no questions
+  accuracy: number | null; // 0..1, null if no graded questions
   bySubject: Record<string, number>; // subjectId -> seconds
-  privateBySubject: Record<string, number>; // subjectId -> özel ders saniyesi (bySubject içinde)
+  privateBySubject: Record<string, number>; // subjectId -> ders dinleme saniyesi (bySubject içinde)
   questionsBySubject: Record<string, number>; // subjectId -> question count
   correctBySubject: Record<string, number>; // subjectId -> correct count
+  gradedBySubject: Record<string, number>; // subjectId -> graded question count
 }
 
 export function aggregate(sessions: Session[]): AggregateStats {
@@ -30,10 +59,12 @@ export function aggregate(sessions: Session[]): AggregateStats {
   let privateSec = 0;
   let totalQuestions = 0;
   let totalCorrect = 0;
+  let gradedQuestions = 0;
   const bySubject: Record<string, number> = {};
   const privateBySubject: Record<string, number> = {};
   const questionsBySubject: Record<string, number> = {};
   const correctBySubject: Record<string, number> = {};
+  const gradedBySubject: Record<string, number> = {};
   for (const s of sessions) {
     const dur = s.durationSec || 0;
     totalSec += dur;
@@ -45,11 +76,14 @@ export function aggregate(sessions: Session[]): AggregateStats {
       questionSec += dur;
       const q = s.questionCount || 0;
       const c = s.correctCount || 0;
+      const g = gradedOf(s);
       totalQuestions += q;
       totalCorrect += c;
+      gradedQuestions += g;
       if (q > 0) {
         questionsBySubject[s.subjectId] = (questionsBySubject[s.subjectId] || 0) + q;
         correctBySubject[s.subjectId] = (correctBySubject[s.subjectId] || 0) + c;
+        gradedBySubject[s.subjectId] = (gradedBySubject[s.subjectId] || 0) + g;
       }
     } else {
       topicSec += dur;
@@ -63,12 +97,14 @@ export function aggregate(sessions: Session[]): AggregateStats {
     privateSec,
     totalQuestions,
     totalCorrect,
-    sessionCount: sessions.length,
-    accuracy: totalQuestions > 0 ? totalCorrect / totalQuestions : null,
+    gradedQuestions,
+    sessionCount: countSessions(sessions),
+    accuracy: gradedQuestions > 0 ? totalCorrect / gradedQuestions : null,
     bySubject,
     privateBySubject,
     questionsBySubject,
     correctBySubject,
+    gradedBySubject,
   };
 }
 
@@ -122,10 +158,11 @@ export interface DailyBucket {
   key: string;
   totalSec: number;
   bySubject: Record<string, number>; // subjectId -> seconds
-  privateSec: number; // totalSec'in özel derse düşen kısmı
-  privateBySubject: Record<string, number>; // subjectId -> özel ders saniyesi (bySubject içinde)
+  privateSec: number; // totalSec'in ders dinlemeye düşen kısmı
+  privateBySubject: Record<string, number>; // subjectId -> ders dinleme saniyesi (bySubject içinde)
   questionCount: number;
   correctCount: number;
+  gradedCount: number; // doğru oranına katılan soru sayısı
   questionsBySubject: Record<string, number>; // subjectId -> question count
 }
 
@@ -139,6 +176,7 @@ function emptyDailyBucket(d: Date): DailyBucket {
     privateBySubject: {},
     questionCount: 0,
     correctCount: 0,
+    gradedCount: 0,
     questionsBySubject: {},
   };
 }
@@ -156,6 +194,7 @@ function accumulateInto(b: DailyBucket, s: Session): void {
     const c = s.correctCount || 0;
     b.questionCount += q;
     b.correctCount += c;
+    b.gradedCount += gradedOf(s);
     if (q > 0) {
       b.questionsBySubject[s.subjectId] = (b.questionsBySubject[s.subjectId] || 0) + q;
     }
@@ -202,11 +241,24 @@ export interface HourlyBucket {
   hour: number; // 0..23
   totalSec: number;
   bySubject: Record<string, number>; // subjectId -> seconds
-  privateSec: number; // totalSec'in özel derse düşen kısmı
-  privateBySubject: Record<string, number>; // subjectId -> özel ders saniyesi (bySubject içinde)
+  privateSec: number; // totalSec'in derse bölünen ders dinlemeye düşen kısmı
+  privateBySubject: Record<string, number>; // subjectId -> ders dinleme saniyesi (bySubject içinde)
+  // Okul ve dershane saat grafiğinde derse bölünmez; yerin kendi renginde tek dilimdir.
+  placeSec: { school: number; course: number };
   // Sorular oturumun saat dilimlerine süreyle orantılı dağıtılır; kesirli olabilir.
   questionCount: number;
   questionsBySubject: Record<string, number>; // subjectId -> question count (kesirli)
+}
+
+/**
+ * Saat dağılımında oturumun kapladığı aralığın kaçta kaçının sayılacağı. Normal
+ * oturumda 1'dir. Okul/dershanede teneffüsler sayılmadığı için ders süresi
+ * aralıktan kısadır; ders süresi aralığa orantılı yayılır.
+ */
+function durationScale(s: Session, startMs: number, endMs: number): number {
+  const span = effectiveSecondsInRange(s, startMs, endMs);
+  if (span <= 0) return 0;
+  return Math.min(1, (s.durationSec || 0) / span);
 }
 
 /**
@@ -221,6 +273,7 @@ export function hourlyBuckets(sessions: Session[]): HourlyBucket[] {
     bySubject: {},
     privateSec: 0,
     privateBySubject: {},
+    placeSec: { school: 0, course: 0 },
     questionCount: 0,
     questionsBySubject: {},
   }));
@@ -228,9 +281,13 @@ export function hourlyBuckets(sessions: Session[]): HourlyBucket[] {
     const startMs = s.startedAt.toDate().getTime();
     const endMs = s.endedAt.toDate().getTime();
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue;
+    const scale = durationScale(s, startMs, endMs);
+    if (scale <= 0) continue;
     const totalQ =
       typeHasQuestions(s.type) && (s.durationSec || 0) > 0 ? s.questionCount || 0 : 0;
     const priv = isPrivateLesson(s.type);
+    const place = lecturePlaceOf(s);
+    const placeKey = place === 'school' || place === 'course' ? place : null;
     let t = startMs;
     while (t < endMs) {
       const cur = new Date(t);
@@ -238,21 +295,25 @@ export function hourlyBuckets(sessions: Session[]): HourlyBucket[] {
       const next = new Date(cur);
       next.setHours(hour + 1, 0, 0, 0);
       const chunkEnd = Math.min(next.getTime(), endMs);
-      const seconds = effectiveSecondsInRange(s, t, chunkEnd);
+      const seconds = effectiveSecondsInRange(s, t, chunkEnd) * scale;
       if (seconds > 0) {
-        buckets[hour].totalSec += seconds;
-        buckets[hour].bySubject[s.subjectId] =
-          (buckets[hour].bySubject[s.subjectId] || 0) + seconds;
-        if (priv) {
-          buckets[hour].privateSec += seconds;
-          buckets[hour].privateBySubject[s.subjectId] =
-            (buckets[hour].privateBySubject[s.subjectId] || 0) + seconds;
+        const bucket = buckets[hour];
+        bucket.totalSec += seconds;
+        if (placeKey) {
+          bucket.placeSec[placeKey] += seconds;
+        } else {
+          bucket.bySubject[s.subjectId] = (bucket.bySubject[s.subjectId] || 0) + seconds;
+          if (priv) {
+            bucket.privateSec += seconds;
+            bucket.privateBySubject[s.subjectId] =
+              (bucket.privateBySubject[s.subjectId] || 0) + seconds;
+          }
         }
         if (totalQ > 0) {
           const q = (totalQ * seconds) / (s.durationSec || 1);
-          buckets[hour].questionCount += q;
-          buckets[hour].questionsBySubject[s.subjectId] =
-            (buckets[hour].questionsBySubject[s.subjectId] || 0) + q;
+          bucket.questionCount += q;
+          bucket.questionsBySubject[s.subjectId] =
+            (bucket.questionsBySubject[s.subjectId] || 0) + q;
         }
       }
       t = chunkEnd;
@@ -323,6 +384,7 @@ export function sessionsInHour(sessions: Session[], hour: number): HourSessionEn
       if (h === hour) total += effectiveSecondsInRange(s, t, chunkEnd);
       t = chunkEnd;
     }
+    total *= durationScale(s, startMs, endMs);
     if (total > 0) out.push({ session: s, effectiveSec: total });
   }
   return out.sort((a, b) => b.effectiveSec - a.effectiveSec);

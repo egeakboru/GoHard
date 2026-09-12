@@ -3,33 +3,46 @@ import {
   isSameDay,
 } from '../../lib/calendar';
 import type {
+  Activity,
+  CalendarActivityPlan,
   CalendarEvent,
   CalendarStudyPlan,
   CalendarTask,
+  CalendarWorkoutPlan,
   EventTemplate,
   Subject,
 } from '../../types';
 import EventChip from './EventChip';
 import TaskChip from './TaskChip';
 import StudyPlanChip from './StudyPlanChip';
+import ActivityPlanChip from './ActivityPlanChip';
+import WorkoutPlanChip from './WorkoutPlanChip';
 
 interface Props {
   cursor: Date;
   events: CalendarEvent[];
   tasks: CalendarTask[];
   studyPlans: CalendarStudyPlan[];
+  activityPlans: CalendarActivityPlan[];
+  workoutPlans: CalendarWorkoutPlan[];
   templatesById: Record<string, EventTemplate>;
   subjectsById: Record<string, Subject>;
+  activitiesById: Record<string, Activity>;
   onSlotClick: (date: Date) => void;
   onEventClick: (event: CalendarEvent) => void;
   onTaskClick: (task: CalendarTask) => void;
   onStudyPlanClick: (plan: CalendarStudyPlan) => void;
+  onActivityPlanClick: (plan: CalendarActivityPlan) => void;
+  onWorkoutPlanClick: (plan: CalendarWorkoutPlan) => void;
 }
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const SLOT_HEIGHT = 48;
 
-function getEventOverlap(ev: CalendarEvent | CalendarStudyPlan, day: Date) {
+// Zaman ızgarasına yerleşen üç öğe türü aynı başlangıç/bitiş alanlarını taşır.
+type TimedItem = CalendarEvent | CalendarStudyPlan | CalendarActivityPlan | CalendarWorkoutPlan;
+
+function getEventOverlap(ev: TimedItem, day: Date) {
   const start = ev.startsAt.toDate();
   const end = ev.endsAt.toDate();
   const dayStart = new Date(day);
@@ -52,14 +65,19 @@ export default function DayView({
   events,
   tasks,
   studyPlans,
+  activityPlans,
+  workoutPlans,
   templatesById,
   subjectsById,
+  activitiesById,
   onSlotClick,
   onEventClick,
   onTaskClick,
   onStudyPlanClick,
+  onActivityPlanClick,
+  onWorkoutPlanClick,
 }: Props) {
-  const overlapsDay = (item: CalendarEvent | CalendarStudyPlan) => {
+  const overlapsDay = (item: TimedItem) => {
     const s = item.startsAt.toDate();
     const e = item.endsAt.toDate();
     const dayStart = new Date(cursor);
@@ -73,11 +91,23 @@ export default function DayView({
   const allDayPlans = studyPlans.filter((p) => p.allDay && overlapsDay(p));
   const timedEvents = events.filter((ev) => !ev.allDay && getEventOverlap(ev, cursor) !== null);
   const timedPlans = studyPlans.filter((p) => !p.allDay && getEventOverlap(p, cursor) !== null);
+  const allDayActivityPlans = activityPlans.filter((p) => p.allDay && overlapsDay(p));
+  const timedActivityPlans = activityPlans.filter(
+    (p) => !p.allDay && getEventOverlap(p, cursor) !== null,
+  );
+  const allDayWorkoutPlans = workoutPlans.filter((p) => p.allDay && overlapsDay(p));
+  const timedWorkoutPlans = workoutPlans.filter(
+    (p) => !p.allDay && getEventOverlap(p, cursor) !== null,
+  );
   const dayTasks = tasks.filter((t) => isSameDay(t.dueAt.toDate(), cursor));
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl dark:bg-slate-800 dark:border-slate-700 overflow-hidden">
-      {(allDayEvents.length > 0 || allDayPlans.length > 0 || dayTasks.length > 0) && (
+      {(allDayEvents.length > 0 ||
+        allDayPlans.length > 0 ||
+        allDayActivityPlans.length > 0 ||
+        allDayWorkoutPlans.length > 0 ||
+        dayTasks.length > 0) && (
         <div className="border-b border-slate-200 dark:border-slate-700 p-3 space-y-1">
           <p className="text-xs text-slate-500 mb-1 dark:text-slate-400">Tüm gün & Görevler</p>
           {allDayPlans.map((p) => (
@@ -86,6 +116,21 @@ export default function DayView({
               plan={p}
               subjectsById={subjectsById}
               onClick={onStudyPlanClick}
+            />
+          ))}
+          {allDayWorkoutPlans.map((p) => (
+            <WorkoutPlanChip
+              key={p.id}
+              plan={p}
+              onClick={onWorkoutPlanClick}
+            />
+          ))}
+          {allDayActivityPlans.map((p) => (
+            <ActivityPlanChip
+              key={p.id}
+              plan={p}
+              activitiesById={activitiesById}
+              onClick={onActivityPlanClick}
             />
           ))}
           {allDayEvents.map((ev) => (
@@ -160,6 +205,37 @@ export default function DayView({
                   onClick={onStudyPlanClick}
                   fill
                 />
+              </div>
+            );
+          })}
+          {timedActivityPlans.map((p) => {
+            const o = getEventOverlap(p, cursor);
+            if (!o) return null;
+            return (
+              <div
+                key={p.id}
+                style={{ top: o.topPx, height: o.heightPx, left: 4, right: 4 }}
+                className="absolute"
+              >
+                <ActivityPlanChip
+                  plan={p}
+                  activitiesById={activitiesById}
+                  onClick={onActivityPlanClick}
+                  fill
+                />
+              </div>
+            );
+          })}
+          {timedWorkoutPlans.map((p) => {
+            const o = getEventOverlap(p, cursor);
+            if (!o) return null;
+            return (
+              <div
+                key={p.id}
+                style={{ top: o.topPx, height: o.heightPx, left: 4, right: 4 }}
+                className="absolute"
+              >
+                <WorkoutPlanChip plan={p} onClick={onWorkoutPlanClick} fill />
               </div>
             );
           })}

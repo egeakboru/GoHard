@@ -5,27 +5,37 @@ import {
   WEEKDAY_LABELS_TR,
 } from '../../lib/calendar';
 import type {
+  Activity,
+  CalendarActivityPlan,
   CalendarEvent,
   CalendarStudyPlan,
   CalendarTask,
+  CalendarWorkoutPlan,
   EventTemplate,
   Subject,
 } from '../../types';
 import EventChip from './EventChip';
 import TaskChip from './TaskChip';
 import StudyPlanChip from './StudyPlanChip';
+import ActivityPlanChip from './ActivityPlanChip';
+import WorkoutPlanChip from './WorkoutPlanChip';
 
 interface Props {
   cursor: Date; // ay içindeki herhangi bir gün
   events: CalendarEvent[];
   tasks: CalendarTask[];
   studyPlans: CalendarStudyPlan[];
+  activityPlans: CalendarActivityPlan[];
+  workoutPlans: CalendarWorkoutPlan[];
   templatesById: Record<string, EventTemplate>;
   subjectsById: Record<string, Subject>;
+  activitiesById: Record<string, Activity>;
   onDayClick: (date: Date) => void;
   onEventClick: (event: CalendarEvent) => void;
   onTaskClick: (task: CalendarTask) => void;
   onStudyPlanClick: (plan: CalendarStudyPlan) => void;
+  onActivityPlanClick: (plan: CalendarActivityPlan) => void;
+  onWorkoutPlanClick: (plan: CalendarWorkoutPlan) => void;
 }
 
 // Başlangıç/bitiş zamanı taşıyan öğeler (etkinlik & ders programı) için ortak gün filtresi.
@@ -48,12 +58,17 @@ export default function MonthView({
   events,
   tasks,
   studyPlans,
+  activityPlans,
+  workoutPlans,
   templatesById,
   subjectsById,
+  activitiesById,
   onDayClick,
   onEventClick,
   onTaskClick,
   onStudyPlanClick,
+  onActivityPlanClick,
+  onWorkoutPlanClick,
 }: Props) {
   const grid = monthGrid(cursor);
   const currentMonth = cursor.getMonth();
@@ -75,16 +90,26 @@ export default function MonthView({
           const inMonth = day.getMonth() === currentMonth;
           const today = isToday(day);
           const dayPlans = studyPlans.filter((p) => spansDay(p, day));
+          const dayActivityPlans = activityPlans.filter((p) => spansDay(p, day));
+          const dayWorkoutPlans = workoutPlans.filter((p) => spansDay(p, day));
           const dayEvents = events.filter((ev) => spansDay(ev, day));
           const dayTasks = tasksOnDay(tasks, day);
           const visiblePlans = dayPlans.slice(0, 2);
+          const visibleActivityPlans = dayActivityPlans.slice(0, 1);
+          const visibleWorkoutPlans = dayWorkoutPlans.slice(0, 1);
           const visibleEvents = dayEvents.slice(0, 2);
           const visibleTasks = dayTasks.slice(0, 1);
           const overflow =
             dayPlans.length +
+            dayActivityPlans.length +
+            dayWorkoutPlans.length +
             dayEvents.length +
             dayTasks.length -
-            (visiblePlans.length + visibleEvents.length + visibleTasks.length);
+            (visiblePlans.length +
+              visibleActivityPlans.length +
+              visibleWorkoutPlans.length +
+              visibleEvents.length +
+              visibleTasks.length);
 
           return (
             <div
@@ -114,6 +139,23 @@ export default function MonthView({
                     plan={p}
                     subjectsById={subjectsById}
                     onClick={onStudyPlanClick}
+                    compact
+                  />
+                ))}
+                {visibleWorkoutPlans.map((p) => (
+                  <WorkoutPlanChip
+                    key={p.id}
+                    plan={p}
+                    onClick={onWorkoutPlanClick}
+                    compact
+                  />
+                ))}
+                {visibleActivityPlans.map((p) => (
+                  <ActivityPlanChip
+                    key={p.id}
+                    plan={p}
+                    activitiesById={activitiesById}
+                    onClick={onActivityPlanClick}
                     compact
                   />
                 ))}

@@ -1,276 +1,103 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { EmailAuthProvider, linkWithCredential, updatePassword } from 'firebase/auth';
 import { useAuth } from '../auth/AuthContext';
-import { useSubjects } from '../hooks/useSubjects';
-import { useSources } from '../hooks/useSources';
-import { useTutors } from '../hooks/useTutors';
-import {
-  addSource,
-  addSubject,
-  addTutor,
-  deleteSource,
-  deleteSubject,
-  deleteTutor,
-  updateSubjectColor,
-  updateTutorColor,
-} from '../lib/db';
-import SubjectSelect from '../components/SubjectSelect';
-import ColorPicker from '../components/ColorPicker';
-import { paletteAt } from '../lib/colors';
-import { inputBase } from '../lib/ui';
+import HistoryPanel from '../components/history/HistoryPanel';
+import LibrarySection from '../components/manage/LibrarySection';
+import { inputBase, pressable, focusRing } from '../lib/ui';
 
+type ManageTab = 'history' | 'library' | 'account';
+
+const TABS: { value: ManageTab; label: string; short?: string }[] = [
+  { value: 'history', label: 'Geçmiş' },
+  { value: 'library', label: 'Dersler ve kaynaklar', short: 'Dersler' },
+  { value: 'account', label: 'Hesap' },
+];
+
+function parseTab(value: string | null): ManageTab {
+  return value === 'library' || value === 'account' ? value : 'history';
+}
+
+/**
+ * Yönet: geçmiş, ders/kaynak/hoca tanımları ve hesap. Geçmiş ayrı bir sayfa
+ * değil, buranın ilk sekmesi. Sekme adreste tutulur (/manage?tab=library):
+ * kayıttan sonra doğrudan geçmişe dönülür, yenileyince aynı sekme açılır.
+ */
 export default function Manage() {
   const { user } = useAuth();
-  const { subjects } = useSubjects();
-  const { sources } = useSources();
-
-  const [subjectName, setSubjectName] = useState('');
-  const [subjectColor, setSubjectColor] = useState(paletteAt(0));
-  const [sourceName, setSourceName] = useState('');
-  const [sourceSubjectId, setSourceSubjectId] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const tab = parseTab(params.get('tab'));
 
   if (!user) return null;
 
-  // Yeni eklenecek dersin varsayılan rengi: mevcut ders sayısına göre paletten sırayla.
-  const nextDefaultColor = paletteAt(subjects.length);
+  const selectTab = (next: ManageTab) => setParams({ tab: next }, { replace: true });
 
-  const onAddSubject = async (e: React.FormEvent) => {
+  // Sekmeler arasında ok tuşlarıyla gezinme (WAI-ARIA sekme deseni).
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
-    if (!subjectName.trim()) return;
-    try {
-      await addSubject(user.uid, subjectName, subjectColor);
-      setSubjectName('');
-      setSubjectColor(paletteAt(subjects.length + 1));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Hata');
-    }
-  };
-
-  const onChangeSubjectColor = async (id: string, color: string) => {
-    try {
-      await updateSubjectColor(user.uid, id, color);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Hata');
-    }
-  };
-
-  // Yeni ders alanı boşken varsayılanı güncel tut
-  if (!subjectName && subjectColor !== nextDefaultColor) {
-    // (lazım değil ama UX için: yine de override etmiyoruz, sade bırakıyoruz)
-  }
-
-  const onAddSource = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sourceName.trim()) return;
-    try {
-      await addSource(user.uid, sourceName, sourceSubjectId || undefined);
-      setSourceName('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Hata');
-    }
-  };
-
-  const onDeleteSubject = async (id: string, name: string) => {
-    if (!confirm(`"${name}" dersini silmek istiyor musun? (Kayıtlı oturumlar etkilenmez.)`)) return;
-    await deleteSubject(user.uid, id);
-  };
-
-  const onDeleteSource = async (id: string, name: string) => {
-    if (!confirm(`"${name}" kaynağını silmek istiyor musun?`)) return;
-    await deleteSource(user.uid, id);
+    const step = e.key === 'ArrowRight' ? 1 : TABS.length - 1;
+    const next = TABS[(index + step) % TABS.length].value;
+    selectTab(next);
+    document.getElementById(`manage-tab-${next}`)?.focus();
   };
 
   const hasPassword = user.providerData.some((p) => p.providerId === 'password');
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-8 space-y-8">
-      <h1 className="text-2xl font-bold dark:text-slate-100">Ders ve Kaynak Yönetimi</h1>
+    <div className="max-w-5xl mx-auto px-4 py-8">
+      <h1 className="text-2xl font-bold mb-4 dark:text-slate-100">Yönet</h1>
 
-      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-
-      <div className="grid md:grid-cols-2 gap-6">
-        <section className="min-w-0 bg-white border border-slate-200 rounded-2xl p-6 dark:bg-slate-800 dark:border-slate-700">
-          <h2 className="text-lg font-semibold mb-4 dark:text-slate-100">Dersler</h2>
-          <form onSubmit={onAddSubject} className="flex gap-2 mb-4 items-center">
-            <ColorPicker value={subjectColor} onChange={setSubjectColor} label="Ders rengi" />
-            <input
-              type="text"
-              value={subjectName}
-              onChange={(e) => setSubjectName(e.target.value)}
-              placeholder="ör. Matematik"
-              className={`${inputBase} flex-1`}
-            />
-            <button className="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg transition-[transform,background-color] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900">
-              Ekle
-            </button>
-          </form>
-          <ul className="divide-y divide-slate-100 dark:divide-slate-700">
-            {subjects.length === 0 && (
-              <li className="text-sm text-slate-500 py-3 dark:text-slate-400">Henüz yok.</li>
-            )}
-            {subjects.map((s, idx) => {
-              const currentColor = s.color || paletteAt(idx);
-              return (
-                <li key={s.id} className="flex items-center gap-3 py-2 dark:text-slate-200">
-                  <ColorPicker
-                    value={currentColor}
-                    onChange={(c) => onChangeSubjectColor(s.id, c)}
-                    size="sm"
-                    label={`${s.name} rengini değiştir`}
-                  />
-                  <span className="flex-1 min-w-0 break-words">{s.name}</span>
-                  <button
-                    onClick={() => onDeleteSubject(s.id, s.name)}
-                    className="shrink-0 rounded text-xs text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 dark:text-red-400"
-                  >
-                    Sil
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-
-        <section className="min-w-0 bg-white border border-slate-200 rounded-2xl p-6 dark:bg-slate-800 dark:border-slate-700">
-          <h2 className="text-lg font-semibold mb-4 dark:text-slate-100">Kaynaklar</h2>
-          <form onSubmit={onAddSource} className="space-y-2 mb-4">
-            <input
-              type="text"
-              value={sourceName}
-              onChange={(e) => setSourceName(e.target.value)}
-              placeholder="ör. 3Lü Matematik"
-              className={inputBase}
-            />
-            <SubjectSelect
-              subjects={subjects}
-              value={sourceSubjectId}
-              onChange={setSourceSubjectId}
-              includeAll
-            />
-            <button className="w-full bg-brand-600 hover:bg-brand-700 text-white py-2 rounded-lg transition-[transform,background-color] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900">
-              Kaynak Ekle
-            </button>
-          </form>
-          <ul className="divide-y divide-slate-100 dark:divide-slate-700">
-            {sources.length === 0 && (
-              <li className="text-sm text-slate-500 py-3 dark:text-slate-400">Henüz yok.</li>
-            )}
-            {sources.map((s) => {
-              const subj = subjects.find((x) => x.id === s.subjectId);
-              return (
-                <li key={s.id} className="flex items-center justify-between gap-2 py-2 dark:text-slate-200">
-                  <span className="flex-1 min-w-0 break-words">
-                    {s.name}
-                    {subj && (
-                      <span className="text-xs text-slate-500 ml-2 dark:text-slate-400">
-                        · {subj.name}
-                      </span>
-                    )}
-                  </span>
-                  <button
-                    onClick={() => onDeleteSource(s.id, s.name)}
-                    className="shrink-0 rounded text-xs text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 dark:text-red-400"
-                  >
-                    Sil
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      </div>
-
-      <TutorsSection />
-
-      <AccountSection hasPassword={hasPassword} userEmail={user.email ?? ''} />
-    </div>
-  );
-}
-
-function TutorsSection() {
-  const { user } = useAuth();
-  const { tutors } = useTutors();
-  const [name, setName] = useState('');
-  const [color, setColor] = useState(paletteAt(0));
-  const [err, setErr] = useState<string | null>(null);
-
-  if (!user) return null;
-
-  const onAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    try {
-      await addTutor(user.uid, name, color);
-      setName('');
-      setColor(paletteAt(tutors.length + 1));
-      setErr(null);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Hata');
-    }
-  };
-
-  const onChangeColor = async (id: string, c: string) => {
-    try {
-      await updateTutorColor(user.uid, id, c);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Hata');
-    }
-  };
-
-  const onDelete = async (id: string, n: string) => {
-    if (!confirm(`"${n}" hocasını silmek istiyor musun? (Kayıtlı oturumlar etkilenmez.)`)) return;
-    await deleteTutor(user.uid, id);
-  };
-
-  return (
-    <section className="bg-white border border-slate-200 rounded-2xl p-6 dark:bg-slate-800 dark:border-slate-700">
-      <h2 className="text-lg font-semibold mb-1 dark:text-slate-100">Hocalar</h2>
-      <p className="text-sm text-slate-500 mb-4 dark:text-slate-400">
-        Özel ders oturumlarında bağlanır. Sadece "Özel Ders" türünde seçilir.
-      </p>
-      {err && <p className="text-sm text-red-600 dark:text-red-400 mb-2">{err}</p>}
-
-      <form onSubmit={onAdd} className="flex gap-2 mb-4 items-center">
-        <ColorPicker value={color} onChange={setColor} label="Hoca rengi" />
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="ör. Ahmet Hoca"
-          className={`${inputBase} flex-1`}
-        />
-        <button className="bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 rounded-lg transition-[transform,background-color] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900">
-          Ekle
-        </button>
-      </form>
-
-      <ul className="divide-y divide-slate-100 dark:divide-slate-700">
-        {tutors.length === 0 && (
-          <li className="text-sm text-slate-500 py-3 dark:text-slate-400">Henüz yok.</li>
-        )}
-        {tutors.map((t, idx) => {
-          const c = t.color || paletteAt(idx);
+      <div
+        role="tablist"
+        aria-label="Yönet bölümleri"
+        className="flex gap-1 rounded-xl bg-slate-100 p-1 w-full sm:w-auto sm:inline-flex dark:bg-slate-800"
+      >
+        {TABS.map((t, i) => {
+          const selected = tab === t.value;
           return (
-            <li key={t.id} className="flex items-center gap-3 py-2 dark:text-slate-200">
-              <ColorPicker
-                value={c}
-                onChange={(nc) => onChangeColor(t.id, nc)}
-                size="sm"
-                label={`${t.name} rengini değiştir`}
-              />
-              <span className="flex-1 min-w-0 break-words">{t.name}</span>
-              <button
-                onClick={() => onDelete(t.id, t.name)}
-                className="shrink-0 text-xs text-red-600 hover:underline dark:text-red-400"
-              >
-                Sil
-              </button>
-            </li>
+            <button
+              key={t.value}
+              id={`manage-tab-${t.value}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls="manage-panel"
+              tabIndex={selected ? 0 : -1}
+              onClick={() => selectTab(t.value)}
+              onKeyDown={(e) => onTabKeyDown(e, i)}
+              className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-sm font-medium ${pressable} ${focusRing} ${
+                selected
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-slate-100'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {t.short ? (
+                <>
+                  <span className="sm:hidden">{t.short}</span>
+                  <span className="hidden sm:inline">{t.label}</span>
+                </>
+              ) : (
+                t.label
+              )}
+            </button>
           );
         })}
-      </ul>
-    </section>
+      </div>
+
+      <div
+        id="manage-panel"
+        role="tabpanel"
+        aria-labelledby={`manage-tab-${tab}`}
+        className="mt-6"
+      >
+        {tab === 'history' && <HistoryPanel />}
+        {tab === 'library' && <LibrarySection />}
+        {tab === 'account' && (
+          <AccountSection hasPassword={hasPassword} userEmail={user.email ?? ''} />
+        )}
+      </div>
+    </div>
   );
 }
 

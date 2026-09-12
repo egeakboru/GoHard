@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { useSessions } from '../../hooks/useSessions';
+import { useStatsSessions } from '../../hooks/useStatsSessions';
 import { useWeeklyGoals } from '../../hooks/useWeeklyGoals';
 import { addDays, formatWeekHeader, startOfWeek } from '../../lib/calendar';
 import WeeklyGoalsFormModal from './WeeklyGoalsFormModal';
 
 export default function WeeklyGoalsCard() {
-  const { sessions } = useSessions();
+  // Senkronlu denemeler de sayılır: Deneme artık oturum değil, deneme kaydı olarak tutuluyor.
+  const { sessions } = useStatsSessions();
   const { goals, loading } = useWeeklyGoals();
   const [editOpen, setEditOpen] = useState(false);
 

@@ -1,26 +1,38 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useSessions } from '../hooks/useSessions';
+import { useStatsSessions } from '../hooks/useStatsSessions';
+import { useStatsSettings } from '../hooks/useStatsSettings';
 import { useSubjects } from '../hooks/useSubjects';
-import RecordTiles from '../components/stats/RecordTiles';
+import RecordTiles, { PeriodRecordTiles } from '../components/stats/RecordTiles';
 import { computeRecords } from '../lib/records';
 import { buildSubjectColorMap, FALLBACK_COLOR } from '../lib/colors';
+import { EXAM_SUBJECT_ID } from '../lib/exams';
+
+const CARD = 'bg-white border border-slate-200 rounded-2xl p-5 dark:bg-slate-800 dark:border-slate-700';
+const CARD_TITLE = 'text-sm font-semibold text-slate-700 mb-3 dark:text-slate-200';
 
 export default function Records() {
-  const { sessions, loading } = useSessions();
+  const { sessions, loading } = useStatsSessions();
   const { subjects } = useSubjects();
+  const { settings } = useStatsSettings();
   const [detailed, setDetailed] = useState(false);
 
   const summary = useMemo(() => computeRecords(sessions), [sessions]);
-  const colorMap = useMemo(() => buildSubjectColorMap(subjects), [subjects]);
-  const subjectName = (id: string) => subjects.find((s) => s.id === id)?.name ?? 'Bilinmeyen ders';
+  const colorMap = useMemo<Record<string, string>>(
+    () => ({ ...buildSubjectColorMap(subjects), [EXAM_SUBJECT_ID]: settings.examColor }),
+    [subjects, settings.examColor],
+  );
+  const subjectName = (id: string) =>
+    id === EXAM_SUBJECT_ID
+      ? 'Deneme'
+      : subjects.find((s) => s.id === id)?.name ?? 'Bilinmeyen ders';
 
   const empty = !summary.allTime.studyTime && !summary.allTime.questions;
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-8">
       <Link
-        to="/stats"
+        to="/"
         className="inline-flex items-center gap-1 text-sm text-brand-700 hover:text-brand-800 dark:text-brand-300 dark:hover:text-brand-200 hover:underline underline-offset-2 rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       >
         ← İstatistiklere dön
@@ -28,10 +40,10 @@ export default function Records() {
 
       <h1 className="text-2xl font-bold mt-3 mb-1 dark:text-slate-100">🏆 Rekorlar</h1>
       <p className="text-slate-500 mb-1 dark:text-slate-400">
-        En iyi günlerin: bir günde ulaştığın zirve değerler.
+        En iyi günlerin, haftaların ve ayların.
       </p>
       <p className="text-xs text-slate-400 mb-6 dark:text-slate-500">
-        Özel ders oturumları rekorlara dahil edilmez.
+        Ders dinleme süresi rekorlara yarım sayılır; okul ve dershanede yalnızca derste geçen süre.
       </p>
 
       {loading ? (
@@ -42,24 +54,29 @@ export default function Records() {
         </div>
       ) : (
         <>
-          <div className="grid gap-4 mb-8 sm:grid-cols-3">
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 dark:bg-slate-800 dark:border-slate-700">
-              <h2 className="text-sm font-semibold text-slate-700 mb-3 dark:text-slate-200">
-                Bu Hafta
-              </h2>
+          <div className="grid gap-4 mb-4 sm:grid-cols-3">
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>Bu Hafta</h2>
               <RecordTiles data={summary.week} />
             </section>
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 dark:bg-slate-800 dark:border-slate-700">
-              <h2 className="text-sm font-semibold text-slate-700 mb-3 dark:text-slate-200">
-                Bu Ay
-              </h2>
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>Bu Ay</h2>
               <RecordTiles data={summary.month} />
             </section>
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 dark:bg-slate-800 dark:border-slate-700">
-              <h2 className="text-sm font-semibold text-slate-700 mb-3 dark:text-slate-200">
-                Tüm Zamanlar
-              </h2>
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>Tüm Zamanlar</h2>
               <RecordTiles data={summary.allTime} />
+            </section>
+          </div>
+
+          <div className="grid gap-4 mb-8 sm:grid-cols-2">
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>En çok çalışılan hafta</h2>
+              <PeriodRecordTiles data={summary.bestWeek} kind="week" />
+            </section>
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>En çok çalışılan ay</h2>
+              <PeriodRecordTiles data={summary.bestMonth} kind="month" />
             </section>
           </div>
 
@@ -85,10 +102,7 @@ export default function Records() {
           ) : (
             <div className="space-y-4">
               {summary.bySubject.map((sr) => (
-                <section
-                  key={sr.subjectId}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 dark:bg-slate-800 dark:border-slate-700"
-                >
+                <section key={sr.subjectId} className={CARD}>
                   <div className="flex items-center gap-2 mb-3">
                     <span
                       className="w-3 h-3 rounded-full shrink-0"

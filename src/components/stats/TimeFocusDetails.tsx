@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { formatHours } from '../../lib/time';
-import type { DailyBucket } from '../../lib/stats';
+import { countSessions, type DailyBucket } from '../../lib/stats';
 import type { Session } from '../../types';
 
 interface Props {
@@ -37,6 +37,8 @@ export default function TimeFocusDetails({ buckets, sessions }: Props) {
   }, [buckets, sessions]);
 
   const wdMax = Math.max(1, ...m.weekday);
+  // Okul/dershane günü derslere bölünse de tek oturum sayılır.
+  const sessionCount = countSessions(sessions);
   const fmtDay = (d: Date) => d.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' });
 
   return (
@@ -51,10 +53,10 @@ export default function TimeFocusDetails({ buckets, sessions }: Props) {
           label="Aktif gün ort."
           value={m.activeDays > 0 ? formatHours(m.totalSec / m.activeDays) : '—'}
         />
-        <Tile label="Oturum sayısı" value={String(sessions.length)} />
+        <Tile label="Oturum sayısı" value={String(sessionCount)} />
         <Tile
           label="Ortalama oturum"
-          value={sessions.length > 0 ? formatHours(m.totalSec / sessions.length) : '—'}
+          value={sessionCount > 0 ? formatHours(m.totalSec / sessionCount) : '—'}
         />
         <Tile
           label="En uzun oturum"

@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import { ProtectedRoute } from './auth/ProtectedRoute';
 import NavBar from './components/NavBar';
@@ -7,8 +7,9 @@ import Login from './pages/Login';
 import Home from './pages/Home';
 import FinishSession from './pages/FinishSession';
 import ManualEntry from './pages/ManualEntry';
-import History from './pages/History';
-import Stats from './pages/Stats';
+import Exams from './pages/Exams';
+import Activities from './pages/Activities';
+import Sports from './pages/Sports';
 import Records from './pages/Records';
 import Manage from './pages/Manage';
 import Calendar from './pages/Calendar';
@@ -53,19 +54,30 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        {/* Eski adresler: İstatistik artık YKS27 sayfasında, Geçmiş Yönet'in sekmesi. */}
+        <Route path="/stats" element={<Navigate to="/" replace />} />
+        <Route path="/history" element={<Navigate to="/manage?tab=history" replace />} />
         <Route
-          path="/history"
+          path="/exams"
           element={
             <ProtectedRoute>
-              <History />
+              <Exams />
             </ProtectedRoute>
           }
         />
         <Route
-          path="/stats"
+          path="/sports"
           element={
             <ProtectedRoute>
-              <Stats />
+              <Sports />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hobbies"
+          element={
+            <ProtectedRoute>
+              <Activities category="hobby" />
             </ProtectedRoute>
           }
         />

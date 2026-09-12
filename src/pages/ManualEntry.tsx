@@ -4,15 +4,38 @@ import { useAuth } from '../auth/AuthContext';
 import { useSubjects } from '../hooks/useSubjects';
 import { useSources } from '../hooks/useSources';
 import { useTutors } from '../hooks/useTutors';
+import { useStatsSettings } from '../hooks/useStatsSettings';
 import SubjectSelect from '../components/SubjectSelect';
 import SourceSelect from '../components/SourceSelect';
 import TutorSelect from '../components/TutorSelect';
-import { saveSession } from '../lib/db';
-import { formatDuration } from '../lib/time';
-import { typeHasQuestions, isQuestionTopic, type SessionType } from '../types';
+import LecturePlacePicker from '../components/LecturePlacePicker';
+import LessonPicker from '../components/LessonPicker';
+import ExamEntryFields from '../components/exams/ExamEntryFields';
+import { addExam, saveLectureLessons, saveSession } from '../lib/db';
+import { OFFICIAL_DURATION_MIN } from '../lib/exams';
+import {
+  lessonCountTotal,
+  lessonList,
+  lessonMinutesFor,
+  type LessonCounts,
+} from '../lib/lessons';
+import { formatDuration, formatHours } from '../lib/time';
+import {
+  LECTURE_PLACE_LABEL,
+  typeHasQuestions,
+  isPrivateLesson,
+  isQuestionTopic,
+  placeHasLessons,
+  type ExamKind,
+  type ExamPlace,
+  type LecturePlace,
+  type SessionType,
+} from '../types';
 import { inputBase, pressable, focusRing, focusRingNeutral } from '../lib/ui';
 
 type TimeMode = 'duration' | 'range' | 'school';
+
+const LABEL = 'block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200';
 
 function todayLocalISO(): string {
   const d = new Date();
@@ -26,8 +49,14 @@ export default function ManualEntry() {
   const { subjects } = useSubjects();
   const { sources } = useSources();
   const { tutors } = useTutors();
+  const { settings } = useStatsSettings();
 
   const [type, setType] = useState<SessionType>('question');
+  const [lecturePlace, setLecturePlace] = useState<LecturePlace | null>(null);
+  const [lessons, setLessons] = useState<LessonCounts>({});
+  const [examKind, setExamKind] = useState<ExamKind>('tyt');
+  const [examPlace, setExamPlace] = useState<ExamPlace>('home');
+  const [examName, setExamName] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [sourceId, setSourceId] = useState('');
   const [topicSourceId, setTopicSourceId] = useState('');
@@ -44,8 +73,22 @@ export default function ManualEntry() {
   const [error, setError] = useState<string | null>(null);
 
   const isQuestion = typeHasQuestions(type);
-  const isPrivate = type === 'private';
+  const isLecture = isPrivateLesson(type);
+  const isMock = type === 'mock';
   const isCombined = isQuestionTopic(type);
+  const lessonPlace = isLecture && placeHasLessons(lecturePlace) ? lecturePlace : null;
+  const lessonMin = lessonPlace ? lessonMinutesFor(lessonPlace, settings) : 0;
+  const lessonSec = lessonPlace ? lessonCountTotal(lessons) * lessonMin * 60 : 0;
+  // "Okul" süre modu soru çözümü içindir; ders dinlemedeki ve denemedeki "Okul"
+  // yeriyle karışmasın diye o türlerde gösterilmez.
+  const showSchoolMode = !isLecture && !isMock;
+
+  const pickType = (next: SessionType) => {
+    setType(next);
+    if ((isPrivateLesson(next) || next === 'mock') && timeMode === 'school') {
+      setTimeMode('duration');
+    }
+  };
 
   // Saat aralığından otomatik hesaplanan süre (önizleme için)
   const rangeDurationSec = useMemo(() => {
@@ -59,11 +102,29 @@ export default function ManualEntry() {
     return Math.floor((end.getTime() - start.getTime()) / 1000);
   }, [timeMode, startTime, endTime, date]);
 
+  // Ders seçicide "boş kalan süre"yi göstermek için bilinen toplam süre.
+  const knownSpanSec =
+    timeMode === 'range' ? rangeDurationSec : Number(minutes) > 0 ? Number(minutes) * 60 : null;
+
+  const run = async (save: () => Promise<unknown>, next: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await save();
+      navigate(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Kaydedilemedi');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    if (!subjectId) return setError('Ders seç.');
-    if (isQuestion && Number(correctCount || 0) > Number(questionCount || 0)) {
+    const uid = user.uid;
+    if (!isMock && !lessonPlace && !subjectId) return setError('Ders seç.');
+    if (isQuestion && !isMock && Number(correctCount || 0) > Number(questionCount || 0)) {
       return setError('Doğru, soru sayısından büyük olamaz.');
     }
 
@@ -93,37 +154,90 @@ export default function ManualEntry() {
       durationSec = rangeDurationSec;
     } else {
       const mins = Number(minutes);
-      if (!mins || mins <= 0) return setError('Geçerli bir süre gir.');
-      durationSec = Math.round(mins * 60);
+      if (mins > 0) durationSec = Math.round(mins * 60);
+      else if (isMock) durationSec = OFFICIAL_DURATION_MIN[examKind] * 60;
+      else if (lessonSec > 0) durationSec = lessonSec;
+      else return setError('Geçerli bir süre gir.');
       endedAt = new Date(`${date}T12:00:00`);
       startedAt = new Date(endedAt.getTime() - durationSec * 1000);
     }
 
-    setBusy(true);
-    setError(null);
-    try {
-      await saveSession(user.uid, {
-        type,
-        entryMode: 'manual',
-        subjectId,
-        sourceId: sourceId || undefined,
-        startedAt,
-        endedAt,
-        durationSec,
-        questionCount: isQuestion ? Number(questionCount || 0) : undefined,
-        correctCount: isQuestion ? Number(correctCount || 0) : undefined,
-        note,
-        tutorId: isPrivate && tutorId ? tutorId : undefined,
-        topicSourceId: isCombined && topicSourceId ? topicSourceId : undefined,
-        atSchool: atSchool || undefined,
-      });
-      navigate('/history');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Kaydedilemedi');
-    } finally {
-      setBusy(false);
+    if (isMock) {
+      const ranged = timeMode === 'range';
+      await run(
+        () =>
+          addExam(uid, {
+            kind: examKind,
+            place: examPlace,
+            name: examName,
+            takenAt: new Date(`${date}T12:00:00`),
+            results: {},
+            note,
+            syncStats: true,
+            durationSec,
+            startedAt: ranged ? startedAt : null,
+            endedAt: ranged ? endedAt : null,
+          }),
+        '/exams',
+      );
+      return;
     }
+
+    if (lessonPlace) {
+      const list = lessonList(lessons);
+      if (list.length === 0) return setError('En az bir ders seç.');
+      if (lessonSec > durationSec) {
+        return setError(
+          `Ders süresi (${formatHours(lessonSec)}) girilen süreyi (${formatHours(durationSec)}) aşıyor.`,
+        );
+      }
+      await run(
+        () =>
+          saveLectureLessons(
+            uid,
+            { type, entryMode: 'manual', startedAt, endedAt, note, lecturePlace: lessonPlace },
+            list,
+            lessonMin,
+          ),
+        '/manage?tab=history',
+      );
+      return;
+    }
+
+    await run(
+      () =>
+        saveSession(uid, {
+          type,
+          entryMode: 'manual',
+          subjectId,
+          sourceId: sourceId || undefined,
+          startedAt,
+          endedAt,
+          durationSec,
+          questionCount: isQuestion ? Number(questionCount || 0) : undefined,
+          correctCount: isQuestion ? Number(correctCount || 0) : undefined,
+          note,
+          lecturePlace: isLecture && lecturePlace ? lecturePlace : undefined,
+          tutorId: isLecture && lecturePlace === 'private' && tutorId ? tutorId : undefined,
+          topicSourceId: isCombined && topicSourceId ? topicSourceId : undefined,
+          atSchool: atSchool || undefined,
+        }),
+      '/manage?tab=history',
+    );
   };
+
+  const minutesPlaceholder = isMock
+    ? `Süre (dakika) · boşsa ${OFFICIAL_DURATION_MIN[examKind]}`
+    : lessonSec > 0
+      ? `Süre (dakika) · boşsa ${Math.round(lessonSec / 60)}`
+      : 'Süre (dakika)';
+
+  const modeBtn = (mode: TimeMode) =>
+    `py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
+      timeMode === mode
+        ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
+        : 'text-slate-500 dark:text-slate-400'
+    }`;
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8">
@@ -133,57 +247,80 @@ export default function ManualEntry() {
 
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
-            <TypeBox value="question" picked={type} onPick={setType} title="Soru Çözümü" />
-            <TypeBox value="topic" picked={type} onPick={setType} title="Konu Çalışma" />
-            <TypeBox value="questionTopic" picked={type} onPick={setType} title="Soru + Konu" />
-            <TypeBox value="mock" picked={type} onPick={setType} title="Deneme" />
-            <TypeBox value="review" picked={type} onPick={setType} title="Yanlış Kontrol" />
-            <TypeBox value="private" picked={type} onPick={setType} title="Özel Ders" />
+            <TypeBox value="question" picked={type} onPick={pickType} title="Soru Çözümü" />
+            <TypeBox value="topic" picked={type} onPick={pickType} title="Konu Çalışma" />
+            <TypeBox value="questionTopic" picked={type} onPick={pickType} title="Soru + Konu" />
+            <TypeBox value="mock" picked={type} onPick={pickType} title="Deneme" />
+            <TypeBox value="review" picked={type} onPick={pickType} title="Yanlış Kontrol" />
+            <TypeBox value="private" picked={type} onPick={pickType} title="Ders Dinleme" />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">Ders</label>
-            <SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectId} required />
-          </div>
-
-          {isPrivate ? (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                Hoca
-              </label>
-              <TutorSelect tutors={tutors} value={tutorId} onChange={setTutorId} />
-              {tutors.length === 0 && (
-                <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
-                  Henüz hoca eklenmedi. <a href="/manage" className="underline">Yönet</a> sayfasından ekleyebilirsin.
-                </p>
-              )}
-            </div>
-          ) : isCombined ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                  Kaynak (Soru)
-                </label>
-                <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                  Kaynak (Konu)
-                </label>
-                <SourceSelect sources={sources} value={topicSourceId} onChange={setTopicSourceId} subjectId={subjectId} />
-              </div>
-            </div>
+          {isMock ? (
+            <ExamEntryFields
+              kind={examKind}
+              onKindChange={setExamKind}
+              place={examPlace}
+              onPlaceChange={setExamPlace}
+              name={examName}
+              onNameChange={setExamName}
+            />
           ) : (
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">
-                Kaynak (opsiyonel)
-              </label>
-              <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
-            </div>
+            <>
+              {/* Ders dinlemede sıra: yer (opsiyonel) → ders(ler) → özel dersse hoca. */}
+              {isLecture && (
+                <LecturePlacePicker value={lecturePlace} onChange={setLecturePlace} />
+              )}
+
+              {lessonPlace ? (
+                <LessonPicker
+                  subjects={subjects}
+                  value={lessons}
+                  onChange={setLessons}
+                  lessonMin={lessonMin}
+                  spanSec={knownSpanSec}
+                  placeLabel={LECTURE_PLACE_LABEL[lessonPlace]}
+                />
+              ) : (
+                <div>
+                  <label className={LABEL}>Ders</label>
+                  <SubjectSelect subjects={subjects} value={subjectId} onChange={setSubjectId} required />
+                </div>
+              )}
+
+              {isLecture ? (
+                lecturePlace === 'private' ? (
+                  <div>
+                    <label className={LABEL}>Hoca</label>
+                    <TutorSelect tutors={tutors} value={tutorId} onChange={setTutorId} />
+                    {tutors.length === 0 && (
+                      <p className="text-xs text-slate-500 mt-1 dark:text-slate-400">
+                        Henüz hoca eklenmedi. <a href="/manage?tab=library" className="underline">Yönet</a> sayfasından ekleyebilirsin.
+                      </p>
+                    )}
+                  </div>
+                ) : null
+              ) : isCombined ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={LABEL}>Kaynak (Soru)</label>
+                    <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+                  </div>
+                  <div>
+                    <label className={LABEL}>Kaynak (Konu)</label>
+                    <SourceSelect sources={sources} value={topicSourceId} onChange={setTopicSourceId} subjectId={subjectId} />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className={LABEL}>Kaynak (opsiyonel)</label>
+                  <SourceSelect sources={sources} value={sourceId} onChange={setSourceId} subjectId={subjectId} />
+                </div>
+              )}
+            </>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">Tarih</label>
+            <label className={LABEL}>Tarih</label>
             <input
               type="date"
               value={date}
@@ -196,45 +333,29 @@ export default function ManualEntry() {
           {/* Zaman giriş yöntemi */}
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-2 dark:text-slate-200">Süre nasıl?</label>
-            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg mb-3 dark:bg-slate-700">
-              <button
-                type="button"
-                onClick={() => setTimeMode('duration')}
-                className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
-                  timeMode === 'duration'
-                    ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
+            <div
+              className={`grid ${showSchoolMode ? 'grid-cols-3' : 'grid-cols-2'} gap-1 bg-slate-100 p-1 rounded-lg mb-3 dark:bg-slate-700`}
+            >
+              <button type="button" onClick={() => setTimeMode('duration')} className={modeBtn('duration')}>
                 Dakika
               </button>
-              <button
-                type="button"
-                onClick={() => setTimeMode('range')}
-                className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
-                  timeMode === 'range'
-                    ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
+              <button type="button" onClick={() => setTimeMode('range')} className={modeBtn('range')}>
                 Saat aralığı
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  // Okul modu sadece soru çözen türler için anlamlı; gerekirse türü otomatik 'question' yap.
-                  if (!isQuestion) setType('question');
-                  setTimeMode('school');
-                }}
-                className={`py-2 rounded-md text-sm font-medium ${pressable} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 ${
-                  timeMode === 'school'
-                    ? 'bg-white shadow-sm text-slate-900 dark:bg-slate-800 dark:text-slate-100'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-                title="Okulda çözüldü: süre çalışma toplamına eklenmez, sadece sorular sayılır."
-              >
-                Okul
-              </button>
+              {showSchoolMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Okul modu sadece soru çözen türler için anlamlı; gerekirse türü otomatik 'question' yap.
+                    if (!isQuestion) setType('question');
+                    setTimeMode('school');
+                  }}
+                  className={modeBtn('school')}
+                  title="Okulda çözüldü: süre çalışma toplamına eklenmez, sadece sorular sayılır."
+                >
+                  Okul
+                </button>
+              )}
             </div>
 
             {timeMode === 'school' ? (
@@ -248,7 +369,7 @@ export default function ManualEntry() {
                 min={1}
                 value={minutes}
                 onChange={(e) => setMinutes(e.target.value)}
-                placeholder="Süre (dakika)"
+                placeholder={minutesPlaceholder}
                 className={inputBase}
               />
             ) : (
@@ -283,10 +404,10 @@ export default function ManualEntry() {
             )}
           </div>
 
-          {isQuestion && (
+          {isQuestion && !isMock && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">Soru Sayısı</label>
+                <label className={LABEL}>Soru Sayısı</label>
                 <input
                   type="number"
                   min={0}
@@ -296,7 +417,7 @@ export default function ManualEntry() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">Doğru</label>
+                <label className={LABEL}>Doğru</label>
                 <input
                   type="number"
                   min={0}
@@ -309,7 +430,7 @@ export default function ManualEntry() {
           )}
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1 dark:text-slate-200">Not (opsiyonel)</label>
+            <label className={LABEL}>Not (opsiyonel)</label>
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}

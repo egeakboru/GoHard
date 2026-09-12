@@ -20,13 +20,14 @@ function write(s: ActiveSession): void {
   localStorage.setItem(KEY, JSON.stringify(s));
 }
 
-// Şimdiye kadar biriken duraklama süresi (ms). Hâlâ duraklatılıyorsa
-// içinde bulunulan duraklamayı da `now` referansına göre dahil eder.
-function totalPauseMs(pauses: PauseInterval[], now: number): number {
+// `clock` anına kadar biriken duraklama süresi (ms). Hâlâ duraklatılıyorsa
+// içinde bulunulan duraklamayı da dahil eder.
+function totalPauseMs(pauses: PauseInterval[], clock: number): number {
   let sum = 0;
   for (const p of pauses) {
-    const end = p.resumedAt ?? now;
-    sum += Math.max(0, end - p.pausedAt);
+    const start = Math.min(p.pausedAt, clock);
+    const end = Math.min(p.resumedAt ?? clock, clock);
+    sum += Math.max(0, end - start);
   }
   return sum;
 }
@@ -41,17 +42,20 @@ export function useActiveSession() {
   const [now, setNow] = useState<number>(() => Date.now());
 
   const paused = active ? isPausedNow(active.pauses ?? []) : false;
+  // Bitiş saati geldiyse sayaç durur; süre o anda sabitlenir.
+  const ended = !!active?.endsAt && now >= active.endsAt;
 
   useEffect(() => {
-    if (!active || paused) return;
+    // Duraklatılmış oturum saymaz; yine de bitiş saati varsa onun gelişi yakalanmalı.
+    if (!active || ended || (paused && !active.endsAt)) return;
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [active, paused]);
+  }, [active, paused, ended]);
 
-  // Duraklatma değişince timer'ı tetiklemek için anlık `now` güncellemesi.
+  // Duraklatma, başlangıç ya da bitiş anı değişince timer'ı tetiklemek için anlık `now` güncellemesi.
   useEffect(() => {
     setNow(Date.now());
-  }, [paused, active?.pauses?.length]);
+  }, [paused, active?.pauses?.length, active?.startedAt, active?.endsAt]);
 
   // Sync across tabs.
   useEffect(() => {
@@ -62,10 +66,29 @@ export function useActiveSession() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const start = useCallback((type: SessionType) => {
-    const s: ActiveSession = { type, startedAt: Date.now(), pauses: [] };
-    write(s);
-    setActive(s);
+  /**
+   * `startedAt` verilmezse hemen başlar. Geçmiş bir an verilirse sayaç oradan
+   * itibaren sayar; ileri bir an verilirse o ana kadar bekler (geri sayım).
+   * `endsAt` verilirse o an gelince sayaç kendiliğinden durur.
+   */
+  const start = useCallback(
+    (type: SessionType, startedAt: number = Date.now(), endsAt?: number) => {
+      const s: ActiveSession = { type, startedAt, pauses: [] };
+      if (endsAt && endsAt > startedAt) s.endsAt = endsAt;
+      write(s);
+      setActive(s);
+    },
+    [],
+  );
+
+  // İleri saate kurulmuş oturumu beklemeden başlatır.
+  const startNow = useCallback(() => {
+    setActive((prev) => {
+      if (!prev || prev.startedAt <= Date.now()) return prev;
+      const next: ActiveSession = { ...prev, startedAt: Date.now() };
+      write(next);
+      return next;
+    });
   }, []);
 
   const clear = useCallback(() => {
@@ -76,9 +99,12 @@ export function useActiveSession() {
   const pause = useCallback(() => {
     setActive((prev) => {
       if (!prev) return prev;
+      const t = Date.now();
+      // Henüz başlamamış ya da süresi dolmuş oturum duraklatılamaz.
+      if (prev.startedAt > t || (prev.endsAt && t >= prev.endsAt)) return prev;
       const pauses = prev.pauses ? [...prev.pauses] : [];
       if (isPausedNow(pauses)) return prev; // zaten duraklatılmış
-      pauses.push({ pausedAt: Date.now(), resumedAt: null });
+      pauses.push({ pausedAt: t, resumedAt: null });
       const next: ActiveSession = { ...prev, pauses };
       write(next);
       return next;
@@ -98,10 +124,14 @@ export function useActiveSession() {
     });
   }, []);
 
-  const pauseMs = active ? totalPauseMs(active.pauses ?? [], now) : 0;
+  const clock = active?.endsAt ? Math.min(now, active.endsAt) : now;
+  // Başlamasına kalan saniye; 0 ise oturum başlamış demektir.
+  const pendingSec =
+    active && now < active.startedAt ? Math.ceil((active.startedAt - now) / 1000) : 0;
+  const pauseMs = active ? totalPauseMs(active.pauses ?? [], clock) : 0;
   const elapsedSec = active
-    ? Math.max(0, Math.floor((now - active.startedAt - pauseMs) / 1000))
+    ? Math.max(0, Math.floor((clock - active.startedAt - pauseMs) / 1000))
     : 0;
 
-  return { active, elapsedSec, paused, start, clear, pause, resume };
+  return { active, elapsedSec, paused, pendingSec, ended, start, startNow, clear, pause, resume };
 }

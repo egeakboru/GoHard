@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "gohard": {
+      "command": "node",
+      "args": ["mcp/server.mjs"],
+      "env": {
+        "GOHARD_EMAIL": "egeakboru@gmail.com"
+      }
+    }
+  }
+}

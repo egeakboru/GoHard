@@ -1,59 +1,84 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSessions } from '../hooks/useSessions';
-import { useMediaQuery } from '../hooks/useMediaQuery';
-import { useSubjects } from '../hooks/useSubjects';
-import { useSources } from '../hooks/useSources';
-import { useTutors } from '../hooks/useTutors';
-import MultiSubjectSelect from '../components/MultiSubjectSelect';
-import MultiSourceSelect from '../components/MultiSourceSelect';
-import DrilldownPanel from '../components/stats/DrilldownPanel';
-import RecordsCard from '../components/stats/RecordsCard';
-import SummaryStrip from '../components/stats/SummaryStrip';
-import SubjectBreakdown from '../components/stats/SubjectBreakdown';
-import TimeFocusDetails from '../components/stats/TimeFocusDetails';
-import QuestionsFocusDetails from '../components/stats/QuestionsFocusDetails';
-import MetricToggle, { type BreakdownMetric } from '../components/stats/MetricToggle';
+import { useStatsSessions } from '../../hooks/useStatsSessions';
+import { useStatsSettings } from '../../hooks/useStatsSettings';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useSubjects } from '../../hooks/useSubjects';
+import { useSources } from '../../hooks/useSources';
+import { useTutors } from '../../hooks/useTutors';
+import MultiSubjectSelect from '../MultiSubjectSelect';
+import MultiSourceSelect from '../MultiSourceSelect';
+import DrilldownPanel from './DrilldownPanel';
+import RecordsCard from './RecordsCard';
+import SummaryStrip from './SummaryStrip';
+import SubjectBreakdown from './SubjectBreakdown';
+import TimeFocusDetails from './TimeFocusDetails';
+import QuestionsFocusDetails from './QuestionsFocusDetails';
+import MetricToggle, { type BreakdownMetric } from './MetricToggle';
 import {
   aggregate,
   computeStreaks,
   dailyBucketsBetween,
-  excludePrivate,
+  excludeLectures,
   hourlyBuckets,
   type DailyBucket,
   type HourlyBucket,
-} from '../lib/stats';
-import { daysAgo, dateKey, startOfDay } from '../lib/time';
-import { formatHours } from '../lib/time';
-import { buildSubjectColorMap, FALLBACK_COLOR, stripedFill } from '../lib/colors';
-import { inputBase, pressable, focusRing } from '../lib/ui';
-import { isPrivateLesson, type Subject } from '../types';
+} from '../../lib/stats';
+import { daysAgo, dateKey, startOfDay } from '../../lib/time';
+import { addDays, startOfWeek } from '../../lib/calendar';
+import { formatHours } from '../../lib/time';
+import { buildSubjectColorMap, FALLBACK_COLOR, stripedFill } from '../../lib/colors';
+import { EXAM_SUBJECT_ID } from '../../lib/exams';
+import { inputBase, pressable, focusRing } from '../../lib/ui';
+import {
+  LECTURE_BUCKETS,
+  LECTURE_BUCKET_LABEL,
+  LECTURE_PLACE_LABEL,
+  lectureBucketOf,
+  type LectureBucket,
+  type Subject,
+} from '../../types';
 
-type RangeMode = '7' | '30' | 'custom';
+type RangeMode = 'week' | '30' | 'custom';
 
 type FocusKind = 'daily' | 'questions' | 'hourly' | null;
 
-// "Özel dersi dahil etme" tercihi sayfalar arası gezinmede ve yenilemede korunur.
-const HIDE_PRIVATE_KEY = 'stats:hidePrivate';
+// Ders dinlemenin istatistikten çıkarılan yerleri; sayfalar arası gezinmede ve
+// yenilemede korunur. Eski tek anahtarlı tercih ("hepsini dahil etme") okunur.
+const HIDDEN_LECTURES_KEY = 'stats:hiddenLectures';
+const LEGACY_HIDE_PRIVATE_KEY = 'stats:hidePrivate';
 
-function readHidePrivate(): boolean {
+function readHiddenLectures(): LectureBucket[] {
   try {
-    return localStorage.getItem(HIDE_PRIVATE_KEY) === '1';
+    const raw = localStorage.getItem(HIDDEN_LECTURES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) return LECTURE_BUCKETS.filter((b) => parsed.includes(b));
+    }
+    return localStorage.getItem(LEGACY_HIDE_PRIVATE_KEY) === '1' ? [...LECTURE_BUCKETS] : [];
   } catch {
-    return false;
+    return [];
   }
 }
 
-export default function Stats() {
-  const { sessions, loading } = useSessions();
-  const { subjects } = useSubjects();
+// YKS27 sayfasında oturum panelinin altında duran istatistik bölümü.
+export default function StatsOverview() {
+  const { sessions, loading } = useStatsSessions();
+  const { settings } = useStatsSettings();
+  const { subjects: realSubjects } = useSubjects();
   const { sources } = useSources();
   const { tutors } = useTutors();
 
+  // Denemeler grafiklerde tek bir "Deneme" dilimi: ders listesine sanal ders olarak eklenir.
+  const subjects = useMemo<Subject[]>(
+    () => [...realSubjects, { id: EXAM_SUBJECT_ID, name: 'Deneme', color: settings.examColor }],
+    [realSubjects, settings.examColor],
+  );
+
   const [subjectIds, setSubjectIds] = useState<string[]>([]);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
-  const [hidePrivate, setHidePrivate] = useState<boolean>(readHidePrivate);
-  const [rangeMode, setRangeMode] = useState<RangeMode>('7');
-  const [customFrom, setCustomFrom] = useState<string>(() => dateKey(daysAgo(6)));
+  const [hiddenLectures, setHiddenLectures] = useState<LectureBucket[]>(readHiddenLectures);
+  const [rangeMode, setRangeMode] = useState<RangeMode>('week');
+  const [customFrom, setCustomFrom] = useState<string>(() => dateKey(startOfWeek(new Date())));
   const [customTo, setCustomTo] = useState<string>(() => dateKey(new Date()));
 
   // Drilldown ve odak modu state
@@ -83,42 +108,61 @@ export default function Stats() {
         Math.round((startOfDay(t).getTime() - startOfDay(f).getTime()) / 86_400_000) + 1;
       return { fromDate: f, toDate: t, days: dayCount, invalidCustom: false };
     }
-    const r = rangeMode === '30' ? 30 : 7;
+    if (rangeMode === 'week') {
+      // Takvim haftası: Pazartesi 00:00 → Pazar 23:59. Henüz gelmemiş günler
+      // grafikte boş sütun olarak durur, sayımlara ve ortalamalara girmez.
+      const monday = startOfWeek(new Date());
+      const sundayEnd = new Date(addDays(monday, 7).getTime() - 1);
+      return { fromDate: monday, toDate: sundayEnd, days: 7, invalidCustom: false };
+    }
     return {
-      fromDate: daysAgo(r - 1),
+      fromDate: daysAgo(29),
       toDate: new Date(),
-      days: r,
+      days: 30,
       invalidCustom: false,
     };
   }, [rangeMode, customFrom, customTo]);
 
-  // Özel ders kaydı hiç yoksa filtreyi göstermenin anlamı yok.
-  const hasPrivateSessions = useMemo(
-    () => sessions.some((s) => isPrivateLesson(s.type)),
-    [sessions],
-  );
+  // Yalnızca kaydı olan ders dinleme yerleri için göster/gizle sunulur.
+  const presentLectures = useMemo(() => {
+    const found = new Set<LectureBucket>();
+    for (const s of sessions) {
+      const bucket = lectureBucketOf(s);
+      if (bucket) found.add(bucket);
+    }
+    return LECTURE_BUCKETS.filter((b) => found.has(b));
+  }, [sessions]);
 
-  const togglePrivate = (next: boolean) => {
-    setHidePrivate(next);
+  const saveHiddenLectures = (next: LectureBucket[]) => {
+    setHiddenLectures(next);
     setSelectedDayKey(null);
     setSelectedHour(null);
     try {
-      localStorage.setItem(HIDE_PRIVATE_KEY, next ? '1' : '0');
+      localStorage.setItem(HIDDEN_LECTURES_KEY, JSON.stringify(next));
     } catch {
       /* depolama yoksa sessiz geç */
     }
   };
 
+  const toggleLecture = (bucket: LectureBucket) =>
+    saveHiddenLectures(
+      hiddenLectures.includes(bucket)
+        ? hiddenLectures.filter((b) => b !== bucket)
+        : [...hiddenLectures, bucket],
+    );
+
+  // Kaydı olmayan bir yerin gizli kalması "filtre açık" sayılmasın.
+  const lectureFilterActive = hiddenLectures.some((b) => presentLectures.includes(b));
+
   const filtered = useMemo(() => {
     const subjSet = subjectIds.length > 0 ? new Set(subjectIds) : null;
     const srcSet = sourceIds.length > 0 ? new Set(sourceIds) : null;
-    return sessions.filter((s) => {
-      if (hidePrivate && isPrivateLesson(s.type)) return false;
+    return excludeLectures(sessions, hiddenLectures).filter((s) => {
       if (subjSet && !subjSet.has(s.subjectId)) return false;
       if (srcSet && (!s.sourceId || !srcSet.has(s.sourceId))) return false;
       return true;
     });
-  }, [sessions, subjectIds, sourceIds, hidePrivate]);
+  }, [sessions, subjectIds, sourceIds, hiddenLectures]);
 
   const rangeFiltered = useMemo(() => {
     const fromTs = fromDate.getTime();
@@ -131,15 +175,20 @@ export default function Stats() {
 
   const agg = useMemo(() => aggregate(rangeFiltered), [rangeFiltered]);
   // Seri ders/kaynak/aralık filtrelerinden bağımsız: tüm oturumlar üzerinden.
-  // Tek istisna özel ders — hariç tutulduğunda sadece özel ders yapılan gün de
-  // seriyi sürdürmemeli.
+  // Tek istisna gizlenen ders dinleme: yalnızca o yapılan gün seriyi sürdürmemeli.
   const streaks = useMemo(
-    () => computeStreaks(hidePrivate ? excludePrivate(sessions) : sessions),
-    [sessions, hidePrivate],
+    () => computeStreaks(excludeLectures(sessions, hiddenLectures)),
+    [sessions, hiddenLectures],
   );
   const buckets = useMemo(
     () => dailyBucketsBetween(rangeFiltered, fromDate, toDate),
     [rangeFiltered, fromDate, toDate],
+  );
+  // Bugünden sonraki günler (haftanın kalanı) detay sayımlarına girmez: "Aktif gün 3/3".
+  const todayMs = startOfDay(new Date()).getTime();
+  const pastBuckets = useMemo(
+    () => buckets.filter((b) => b.date.getTime() <= todayMs),
+    [buckets, todayMs],
   );
   const hours = useMemo(() => hourlyBuckets(rangeFiltered), [rangeFiltered]);
 
@@ -161,7 +210,8 @@ export default function Stats() {
     () => buckets.slice(winStart, winEnd),
     [buckets, winStart, winEnd],
   );
-  const visDays = visibleBuckets.length || 1;
+  // Ortalama yalnızca geçen günlere bölünür; haftanın gelmemiş günleri onu düşürmesin.
+  const visDays = visibleBuckets.filter((b) => b.date.getTime() <= todayMs).length || 1;
 
   const dailyMaxSec = Math.max(1, ...visibleBuckets.map((b) => b.totalSec));
   const dailyAvgSec = visibleBuckets.reduce((s, b) => s + b.totalSec, 0) / visDays;
@@ -189,20 +239,14 @@ export default function Stats() {
     ? { label: winLabel, canOlder, canNewer, onOlder: goOlder, onNewer: goNewer }
     : undefined;
 
-  const dailyTitle = paging
-    ? 'Günlük çalışma süresi'
-    : days === 7
-      ? 'Günlük çalışma, son 7 gün'
-      : days === 30
-        ? 'Günlük çalışma, son 30 gün'
-        : `Günlük çalışma, ${days} günlük aralık`;
-  const questionsTitle = paging
-    ? 'Günlük çözülen soru'
-    : days === 7
-      ? 'Günlük çözülen soru, son 7 gün'
-      : days === 30
-        ? 'Günlük çözülen soru, son 30 gün'
-        : `Günlük çözülen soru, ${days} günlük aralık`;
+  const rangeTitle =
+    rangeMode === 'week'
+      ? 'bu hafta'
+      : rangeMode === '30'
+        ? 'son 30 gün'
+        : `${days} günlük aralık`;
+  const dailyTitle = paging ? 'Günlük çalışma süresi' : `Günlük çalışma, ${rangeTitle}`;
+  const questionsTitle = paging ? 'Günlük çözülen soru' : `Günlük çözülen soru, ${rangeTitle}`;
 
   const colorMap = useMemo(() => buildSubjectColorMap(subjects), [subjects]);
 
@@ -237,9 +281,11 @@ export default function Stats() {
     d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-6">
-        <h1 className="text-2xl font-bold dark:text-slate-100">İstatistik</h1>
+    <section aria-labelledby="istatistik-baslik">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+        <h2 id="istatistik-baslik" className="text-xl font-bold dark:text-slate-100">
+          İstatistik
+        </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 tabular-nums">
           {fmtRange(fromDate)} – {fmtRange(toDate)} · {days} gün
         </p>
@@ -259,8 +305,12 @@ export default function Stats() {
           />
           <RangeSegment value={rangeMode} onChange={setRangeMode} className="col-span-2 lg:col-span-1" />
         </div>
-        {hasPrivateSessions && (
-          <PrivateToggle checked={hidePrivate} onChange={togglePrivate} />
+        {presentLectures.length > 0 && (
+          <LectureToggles
+            present={presentLectures}
+            hidden={hiddenLectures}
+            onToggle={toggleLecture}
+          />
         )}
       </div>
 
@@ -318,17 +368,17 @@ export default function Stats() {
               <p className="text-sm text-slate-600 dark:text-slate-300">
                 {sessions.length === 0
                   ? 'Henüz hiç oturum kaydın yok. İlk çalışmanı tamamladığında istatistiklerin burada birikecek.'
-                  : subjectIds.length > 0 || sourceIds.length > 0 || hidePrivate
+                  : subjectIds.length > 0 || sourceIds.length > 0 || lectureFilterActive
                     ? 'Seçili filtrelerle bu aralıkta kayıt bulunamadı.'
                     : 'Bu aralıkta kayıt bulunamadı.'}
               </p>
-              {(subjectIds.length > 0 || sourceIds.length > 0 || hidePrivate) && (
+              {(subjectIds.length > 0 || sourceIds.length > 0 || lectureFilterActive) && (
                 <button
                   type="button"
                   onClick={() => {
                     setSubjectIds([]);
                     setSourceIds([]);
-                    togglePrivate(false);
+                    saveHiddenLectures([]);
                   }}
                   className={`mt-3 text-sm font-medium text-brand-600 hover:text-brand-700 dark:text-brand-300 dark:hover:text-brand-200 rounded px-2 py-1 ${focusRing}`}
                 >
@@ -367,7 +417,7 @@ export default function Stats() {
                     onFocusToggle={() => changeFocus(focus === 'daily' ? null : 'daily')}
                   />
                   {focus === 'daily' && (
-                    <TimeFocusDetails buckets={buckets} sessions={rangeFiltered} />
+                    <TimeFocusDetails buckets={pastBuckets} sessions={rangeFiltered} />
                   )}
                   {focus === 'daily' && dayDrilldown}
                 </div>
@@ -391,7 +441,7 @@ export default function Stats() {
                     onFocusToggle={() => changeFocus(focus === 'questions' ? null : 'questions')}
                   />
                   {focus === 'questions' && (
-                    <QuestionsFocusDetails buckets={buckets} agg={agg} />
+                    <QuestionsFocusDetails buckets={pastBuckets} agg={agg} />
                   )}
                   {focus === 'questions' && dayDrilldown}
                 </div>
@@ -405,6 +455,7 @@ export default function Stats() {
               <div>
                 <HourlyChart
                   buckets={hours}
+                  placeColors={{ school: settings.schoolColor, course: settings.courseColor }}
                   colorMap={colorMap}
                   stackOrder={stackOrder}
                   presentSubjects={presentSubjectIds}
@@ -435,7 +486,7 @@ export default function Stats() {
           )}
         </>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -443,7 +494,7 @@ export default function Stats() {
 
 // Aralık seçimi: kompakt segmented kontrol (eski üç büyük buton yerine).
 const RANGE_OPTIONS: Array<{ mode: RangeMode; label: string }> = [
-  { mode: '7', label: '7 gün' },
+  { mode: 'week', label: 'Bu hafta' },
   { mode: '30', label: '30 gün' },
   { mode: 'custom', label: 'Özel' },
 ];
@@ -486,35 +537,48 @@ function RangeSegment({
   );
 }
 
-// Özel dersi istatistiklerin tamamından (grafikler, özet, seri) çıkaran filtre.
-// Sadece özel ders kaydı olan kullanıcılara gösterilir.
-function PrivateToggle({
-  checked,
-  onChange,
+// Ders dinlemeyi yer yer istatistiklerin tamamından (grafikler, özet, seri)
+// çıkaran süzgeç. Yalnızca kaydı olan yerler listelenir.
+function LectureToggles({
+  present,
+  hidden,
+  onToggle,
 }: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
+  present: LectureBucket[];
+  hidden: LectureBucket[];
+  onToggle: (bucket: LectureBucket) => void;
 }) {
   return (
-    <label
-      className={`mt-2 inline-flex items-center gap-2 cursor-pointer select-none rounded-lg px-1 py-0.5 text-xs text-slate-600 dark:text-slate-300 ${focusRing}`}
-    >
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
-      />
-      <span>Özel dersleri istatistiklere dahil etme</span>
-      {!checked && (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+      <span className="inline-flex items-center gap-1.5 pr-1">
         <span
           aria-hidden
-          title="Grafiklerde özel ders taralı gösterilir"
+          title="Grafiklerde ders dinleme taralı gösterilir"
           className="inline-block h-3.5 w-3.5 rounded-sm ring-1 ring-inset ring-slate-300 dark:ring-slate-600"
           style={{ background: stripedFill(FALLBACK_COLOR) }}
         />
-      )}
-    </label>
+        Ders dinleme:
+      </span>
+      {present.map((bucket) => {
+        const shown = !hidden.includes(bucket);
+        return (
+          <button
+            key={bucket}
+            type="button"
+            onClick={() => onToggle(bucket)}
+            aria-pressed={shown}
+            title={shown ? 'İstatistiklerden çıkar' : 'İstatistiklere dahil et'}
+            className={`inline-flex items-center rounded-full border px-2.5 py-1 font-medium ${pressable} ${focusRing} ${
+              shown
+                ? 'border-brand-300 bg-brand-50 text-brand-700 dark:border-brand-500/50 dark:bg-brand-500/15 dark:text-brand-200'
+                : 'border-slate-300 text-slate-500 line-through decoration-slate-400 dark:border-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {LECTURE_BUCKET_LABEL[bucket]}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -626,12 +690,14 @@ function SubjectLegend({
   subjects,
   colorMap,
   showPrivate,
+  places,
 }: {
   subjects: Subject[];
   colorMap: Record<string, string>;
-  showPrivate?: boolean; // aralıkta özel ders varsa "taralı = özel ders" açıklaması
+  showPrivate?: boolean; // aralıkta ders dinleme varsa "taralı = ders dinleme" açıklaması
+  places?: { label: string; color: string }[]; // saat grafiğinde okul/dershane dilimleri
 }) {
-  if (subjects.length === 0) return null;
+  if (subjects.length === 0 && !places?.length) return null;
   return (
     <div className="flex items-center gap-x-4 gap-y-2 flex-wrap text-xs text-slate-600 dark:text-slate-300">
       {subjects.map((s) => (
@@ -649,9 +715,18 @@ function SubjectLegend({
             className="inline-block w-3 h-3 rounded-sm ring-1 ring-inset ring-slate-300 dark:ring-slate-600"
             style={{ background: stripedFill(FALLBACK_COLOR) }}
           />
-          Özel ders
+          Ders dinleme
         </span>
       )}
+      {places?.map((p) => (
+        <span key={p.label} className="flex items-center gap-1.5">
+          <span
+            className="inline-block w-3 h-3 rounded-sm ring-1 ring-inset ring-slate-300 dark:ring-slate-600"
+            style={{ background: stripedFill(p.color) }}
+          />
+          {p.label}
+        </span>
+      ))}
     </div>
   );
 }
@@ -753,6 +828,7 @@ function DailyChart({
 }) {
   const { niceMaxSec, ticks } = niceTicks(maxSec);
   const avgPct = niceMaxSec > 0 ? (avgSec / niceMaxSec) * 100 : 0;
+  const todayMs = startOfDay(new Date()).getTime();
   const fmtDayLabel = (d: Date) =>
     d.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' });
 
@@ -827,7 +903,7 @@ function DailyChart({
                       const priv = b.privateBySubject[sid] || 0;
                       titleParts.push(
                         priv > 0
-                          ? `${subj?.name ?? '-'}: ${fmtH(sec)} (özel ders ${fmtH(priv)})`
+                          ? `${subj?.name ?? '-'}: ${fmtH(sec)} (ders dinleme ${fmtH(priv)})`
                           : `${subj?.name ?? '-'}: ${fmtH(sec)}`,
                       );
                     }
@@ -847,10 +923,12 @@ function DailyChart({
                     title={titleParts.join(' · ')}
                   >
                     {b.totalSec === 0 ? (
-                      <div
-                        className="w-full rounded-t bg-slate-100 dark:bg-slate-700"
-                        style={{ height: '4px' }}
-                      />
+                      b.date.getTime() > todayMs ? null : (
+                        <div
+                          className="w-full rounded-t bg-slate-100 dark:bg-slate-700"
+                          style={{ height: '4px' }}
+                        />
+                      )
                     ) : (
                       <StackBars
                         segs={buildStack(
@@ -894,7 +972,13 @@ function DailyChart({
             {buckets.map((b, i) => (
               <div key={b.key} className="flex-1 text-center">
                 {i % labelEvery === 0 || i === buckets.length - 1 ? (
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <span
+                    className={`text-[10px] ${
+                      b.date.getTime() > todayMs
+                        ? 'text-slate-300 dark:text-slate-600'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
                     {fmtDayLabel(b.date)}
                   </span>
                 ) : null}
@@ -940,6 +1024,7 @@ function DailyQuestionsChart({
 }) {
   const { niceMax, ticks } = niceIntegerTicks(maxCount);
   const avgPct = niceMax > 0 ? (avgCount / niceMax) * 100 : 0;
+  const todayMs = startOfDay(new Date()).getTime();
   const fmtDayLabel = (d: Date) =>
     d.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' });
   // En fazla ~8 etiket (2 sütunlu dar grafikte sıkışmasın)
@@ -1033,10 +1118,12 @@ function DailyQuestionsChart({
                     title={titleParts.join(' · ')}
                   >
                     {b.questionCount === 0 ? (
-                      <div
-                        className="w-full rounded-t bg-slate-100 dark:bg-slate-700"
-                        style={{ height: '4px' }}
-                      />
+                      b.date.getTime() > todayMs ? null : (
+                        <div
+                          className="w-full rounded-t bg-slate-100 dark:bg-slate-700"
+                          style={{ height: '4px' }}
+                        />
+                      )
                     ) : (
                       stackOrder.map((sid, i) => {
                         const n = b.questionsBySubject[sid] || 0;
@@ -1087,7 +1174,13 @@ function DailyQuestionsChart({
             {buckets.map((b, i) => (
               <div key={b.key} className="flex-1 text-center">
                 {i % labelEvery === 0 || i === buckets.length - 1 ? (
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <span
+                    className={`text-[10px] ${
+                      b.date.getTime() > todayMs
+                        ? 'text-slate-300 dark:text-slate-600'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
                     {fmtDayLabel(b.date)}
                   </span>
                 ) : null}
@@ -1106,8 +1199,12 @@ function DailyQuestionsChart({
 // Kesirli soru payının görünür sayılması için eşik (tooltip/stub gürültüsünü önler).
 const HOUR_Q_EPS = 0.05;
 
+// Saat grafiğinde derse bölünmeden, Yönet'te seçilen renkte taralı gösterilen yerler.
+const LESSON_PLACES = ['school', 'course'] as const;
+
 function HourlyChart({
   buckets,
+  placeColors,
   colorMap,
   stackOrder,
   presentSubjects,
@@ -1118,6 +1215,7 @@ function HourlyChart({
   onFocusToggle,
 }: {
   buckets: HourlyBucket[];
+  placeColors: { school: string; course: string };
   colorMap: Record<string, string>;
   stackOrder: string[];
   presentSubjects: Subject[];
@@ -1137,6 +1235,20 @@ function HourlyChart({
   const privateValue = (b: HourlyBucket, sid: string) =>
     isTime ? b.privateBySubject[sid] || 0 : 0;
   const hasPrivate = isTime && buckets.some((b) => b.privateSec > 0);
+  const placeValue = (b: HourlyBucket, key: (typeof LESSON_PLACES)[number]) =>
+    isTime ? b.placeSec[key] : 0;
+  const legendPlaces = isTime
+    ? LESSON_PLACES.filter((k) => buckets.some((b) => b.placeSec[k] >= 1)).map((k) => ({
+        label: LECTURE_PLACE_LABEL[k],
+        color: placeColors[k],
+      }))
+    : [];
+  // Okul/dershane dersleri saat grafiğinde derse bölünmez; lejantta yalnızca burada görünen dersler.
+  const legendSubjects = presentSubjects.filter((s) =>
+    buckets.some((b) =>
+      isTime ? (b.bySubject[s.id] || 0) >= 1 : (b.questionsBySubject[s.id] || 0) >= HOUR_Q_EPS,
+    ),
+  );
 
   const maxValue = Math.max(1, ...buckets.map(barValue));
   const timeAxis = niceTicks(maxValue);
@@ -1158,7 +1270,12 @@ function HourlyChart({
         </h2>
         <div className="flex items-center gap-3 flex-wrap">
           <MetricToggle value={metric} onChange={setMetric} />
-          <SubjectLegend subjects={presentSubjects} colorMap={colorMap} showPrivate={hasPrivate} />
+          <SubjectLegend
+            subjects={legendSubjects}
+            colorMap={colorMap}
+            showPrivate={hasPrivate}
+            places={legendPlaces}
+          />
           {onFocusToggle && <FocusButton focused={!!focused} onClick={onFocusToggle} />}
         </div>
       </div>
@@ -1209,10 +1326,14 @@ function HourlyChart({
                         !isTime
                           ? `${subj?.name ?? '-'}: ${fmtQ(sv)}`
                           : priv >= 1
-                            ? `${subj?.name ?? '-'}: ${fmtH(sv)} (özel ders ${fmtH(priv)})`
+                            ? `${subj?.name ?? '-'}: ${fmtH(sv)} (ders dinleme ${fmtH(priv)})`
                             : `${subj?.name ?? '-'}: ${fmtH(sv)}`,
                       );
                     }
+                  }
+                  for (const k of LESSON_PLACES) {
+                    const pv = placeValue(b, k);
+                    if (pv >= 1) titleParts.push(`${LECTURE_PLACE_LABEL[k]}: ${fmtH(pv)}`);
                   }
                 }
                 const isSelected = selectedHour === b.hour;
@@ -1235,13 +1356,21 @@ function HourlyChart({
                       />
                     ) : (
                       <StackBars
-                        segs={buildStack(
-                          stackOrder,
-                          (sid) => stackValue(b, sid),
-                          (sid) => privateValue(b, sid),
-                          colorMap,
-                          isTime ? 1 : HOUR_Q_EPS,
-                        )}
+                        segs={[
+                          ...buildStack(
+                            stackOrder,
+                            (sid) => stackValue(b, sid),
+                            (sid) => privateValue(b, sid),
+                            colorMap,
+                            isTime ? 1 : HOUR_Q_EPS,
+                          ),
+                          ...LESSON_PLACES.filter((k) => placeValue(b, k) >= 1).map((k) => ({
+                            key: `place:${k}`,
+                            color: placeColors[k],
+                            value: placeValue(b, k),
+                            striped: true,
+                          })),
+                        ]}
                         niceMax={niceMax}
                       />
                     )}
